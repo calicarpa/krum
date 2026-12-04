@@ -96,10 +96,10 @@ Resilience guarantees
      - ``n >= 2f + 3``
    * - :class:`~krum.primitives.aggregators.multikrum.MultiKrum`
      - ``2f + 2 < n``
-     - ``n >= 2f + 3``
+     - ``n >= 2f + 3``, and ``n >= 2f + 4`` with the default ``m``
    * - :class:`~krum.primitives.aggregators.brute.Brute`
      - ``f < n / 2`` (exact, exponential cost)
-     - ``n >= 2f + 1`` and ``f >= 1``
+     - ``n >= 2f + 1``
    * - :class:`~krum.primitives.aggregators.bulyan.Bulyan`
      - ``4f + 2 < n``
      - ``n >= 4f + 3``

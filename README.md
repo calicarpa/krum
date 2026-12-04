@@ -94,7 +94,7 @@ This installs all linting, type-checking, and documentation tools.
   `PerLabelsPartitioner`, `MixingPartitioner` — returning one
   `Sequence[Dataset]` per worker from a stateless `partition()` classmethod
 - **Zero-copy model wrapper**: Flat parameter/gradient views via
-  `krum.primitives.Model`
+  `krum.primitives.models.Model`
 - **Stateless design**: Aggregators, attacks, and partitioners are
   classmethods, no instantiation needed
 

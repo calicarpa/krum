@@ -36,7 +36,9 @@ Example::
 
 Using standard models::
 
-    from krum.primitives.models import Krum2017MLPMnist, Krum2017CNN, Krum2017MLPSpambase, Model
+    from krum.primitives.models import Model
+    from krum.primitives.models.cnn import Krum2017CNN
+    from krum.primitives.models.mlp import Krum2017MLPMnist, Krum2017MLPSpambase
 
     # Use a standard model directly
     mlp = Krum2017MLPMnist()           # MNIST: 784 → 100 → 10
