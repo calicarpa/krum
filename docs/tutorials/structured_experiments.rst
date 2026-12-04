@@ -489,7 +489,10 @@ Loop over every aggregator-attack-seed combination:
                        run_experiment,
                        label=f"{agg.__name__} + {atk_label}",
                        aggregator=agg, attack=atk,
-                       f=F, n=N, lr=0.1, seed=seed, rounds=ROUNDS,
+                       # Without an attack, no Byzantine gradients are produced, so
+                       # the baseline has f = 0 (MultiKrum would otherwise expect
+                       # n gradients and receive n - f)
+                       f=F if atk else 0, n=N, lr=0.1, seed=seed, rounds=ROUNDS,
                    )
 
 Adding a fifth aggregator later re-runs only its twelve new combinations;
