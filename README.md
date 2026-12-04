@@ -83,6 +83,47 @@ uv sync --all-extras --all-groups
 
 This installs all linting, type-checking, and documentation tools.
 
+## Using krum with AI coding agents
+
+The repository ships [Agent Skills](https://agentskills.io/) that teach coding
+agents (Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, and others)
+how to use the library:
+
+- **`krum-primitives`**: aggregators, attacks, data partitioners, and the
+  `Model` wrapper, including each rule's requirements on `n` and `f`
+- **`krum-simulations`**: centralised and decentralised training under attack
+- **`krum-experiments`**: parameter sweeps and result analysis with
+  `Orchestrator` and `Metric`
+
+The skills are plain Markdown with runnable examples, no scripts, and are
+available from the first release after 0.10.0. Install the version that
+matches your installed krum (`python -c "import krum; print(krum.__version__)"`),
+shown below as `vX.Y.Z`.
+
+**Claude Code**, as a plugin:
+
+```text
+/plugin marketplace add calicarpa/krum#vX.Y.Z
+/plugin install krum@krum
+```
+
+The skills are then available as `/krum:krum-primitives`, `/krum:krum-simulations`,
+and `/krum:krum-experiments`, and Claude also loads them on its own when a task
+calls for them.
+
+**Any agent**, with the [GitHub CLI](https://cli.github.com/manual/gh_skill_install)
+(2.90 or later):
+
+```bash
+gh skill install calicarpa/krum --all --pin vX.Y.Z --agent claude-code   # or codex, cursor, github-copilot, ...
+```
+
+or with the [`skills` CLI](https://github.com/vercel-labs/skills):
+
+```bash
+npx skills add calicarpa/krum@vX.Y.Z -a claude-code   # or codex, cursor, ...
+```
+
 ## Features
 
 - **11 aggregation rules**: Average, Median, Trimmed Mean, Krum, MultiKrum,

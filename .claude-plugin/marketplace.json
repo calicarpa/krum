@@ -1,0 +1,12 @@
+{
+  "name": "krum",
+  "owner": { "name": "calicarpa" },
+  "description": "Agent skills for the krum library.",
+  "plugins": [
+    {
+      "name": "krum",
+      "source": "./",
+      "description": "Agent skills for krum: aggregators, attacks, simulations and experiment sweeps."
+    }
+  ]
+}

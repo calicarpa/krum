@@ -1,0 +1,18 @@
+{
+  "name": "krum",
+  "version": "0.10.0",
+  "description": "Agent skills for krum, a library of Byzantine-resilient aggregation rules for distributed learning: primitives, simulations and experiment sweeps.",
+  "author": {
+    "name": "calicarpa",
+    "url": "https://github.com/calicarpa"
+  },
+  "homepage": "https://calicarpa.github.io/krum/",
+  "repository": "https://github.com/calicarpa/krum",
+  "license": "MIT",
+  "keywords": [
+    "byzantine",
+    "distributed-learning",
+    "pytorch",
+    "federated-learning"
+  ]
+}

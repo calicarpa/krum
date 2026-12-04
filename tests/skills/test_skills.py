@@ -7,7 +7,9 @@ resolve. ``py`` blocks are illustrative fragments that are not executed.
 """
 
 import importlib
+import json
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -76,3 +78,13 @@ RUNNABLE = [
 def test_python_blocks_run(block: str) -> None:
     """Every ``python`` block runs as-is in a fresh namespace."""
     exec(compile(block, "<skill snippet>", "exec"), {})
+
+
+def test_plugin_tracks_the_library() -> None:
+    """The Claude Code plugin is versioned with krum, so a release pins both."""
+    root = SKILLS_ROOT.parent
+    plugin = json.loads((root / ".claude-plugin" / "plugin.json").read_text())
+    marketplace = json.loads((root / ".claude-plugin" / "marketplace.json").read_text())
+    project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
+    assert plugin["version"] == project["version"], "bump .claude-plugin/plugin.json with pyproject.toml"
+    assert [entry["name"] for entry in marketplace["plugins"]] == [plugin["name"]]
