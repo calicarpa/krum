@@ -37,7 +37,7 @@ class CentralisedSimulation:
     Evaluation is defined by subclasses overriding ``evaluate``. Each
     protocol reports its own set of metrics — e.g.
     :class:`~krum.simulations.centralised.krum_nips_2017.KrumSimulation` returns
-    ``(test_loss, test_error)`` and
+    ``(test_loss, test_accuracy)`` and
     :class:`~krum.simulations.centralised.hidden_vulnerability_icml_2018.HiddenVulnerabilitySimulation`
     returns ``(test_loss, test_error, test_accuracy)``.
 
@@ -214,7 +214,7 @@ class CentralisedSimulation:
 
     @property
     def model(self) -> Model:
-        """The encapsulated :class:`~krum.primitives.models.Model`, available after :meth:`setup` or ``run``.
+        """The encapsulated :class:`~krum.primitives.models.Model`, available after :meth:`setup`.
 
         Returns:
             The wrapped ``nn.Module`` with zero-copy flat parameter/gradient views.
@@ -223,7 +223,7 @@ class CentralisedSimulation:
             RuntimeError: If the simulation has not been set up yet.
         """
         if self._model is None:
-            raise RuntimeError("Simulation not set up. Call setup() or run() first.")
+            raise RuntimeError("Simulation not set up. Call setup() first.")
         return self._model
 
     def setup(self) -> None:

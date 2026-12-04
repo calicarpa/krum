@@ -23,9 +23,10 @@ class KrumSimulation(CentralisedSimulation):
     :class:`~krum.simulations.centralised.hidden_vulnerability_icml_2018.HiddenVulnerabilitySimulation`,
     this variant:
 
-    - Uses a **fixed learning rate** (no scheduler; ``lr_decay=None``, the
-      default inherited from :class:`~krum.simulations.centralised.CentralisedSimulation`).
-    - Reports misclassification error and cross-entropy loss on the test set.
+    - Uses a **fixed learning rate** (``lr_schedule="none"`` by default,
+      instead of the exponential decay of
+      :class:`~krum.simulations.centralised.CentralisedSimulation`).
+    - Reports cross-entropy loss and accuracy on the test set.
     """
 
     def __init__(self, **kwargs: Any) -> None:

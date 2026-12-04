@@ -152,6 +152,8 @@ schedule:
 
 .. code-block:: python
 
+   from krum.primitives.aggregators.bulyan import Bulyan
+   from krum.primitives.attacks.small_perturbation import SmallPerturbationAttack
    from krum.simulations.centralised.hidden_vulnerability_icml_2018 import (
        HiddenVulnerabilitySimulation,
    )
@@ -165,6 +167,8 @@ schedule:
         test_set=test_set,
         aggregator=Bulyan,
         attack=SmallPerturbationAttack,
+        # The attack searches for the largest perturbation its target accepts
+        attack_kwargs={"aggregator": Bulyan, "n": 39},
         n=39,
         f=9,
         r_eta=10_000,
