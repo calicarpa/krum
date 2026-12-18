@@ -272,7 +272,7 @@ class SmallPerturbationAttack(Attack):
             configured_m = aggregator_kwargs.get("m")
             m = default_m if configured_m is None else configured_m
             m = min(max(m, 1), n - f - 2)
-            scores = aggregator.score(stacked_with, n=n, f=f, num_peers=n - f - 2)  # ty:ignore[call-non-callable]
+            scores = aggregator.score(stacked_with, n=n, f=f, num_peers=n - f - 2)  # ty:ignore[not-callable]
             _, top_indices = topk(scores, m, largest=False)
             byz_indices = arange(n - f, n, device=stacked_with.device, dtype=top_indices.dtype)
             return bool(isin(top_indices, byz_indices).any().item())

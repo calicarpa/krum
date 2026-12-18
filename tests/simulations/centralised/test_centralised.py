@@ -1,7 +1,7 @@
 """Tests for CentralisedSimulation."""
 
 import unittest
-from typing import Any, cast
+from typing import Any
 
 import torch
 import torch.nn as nn
@@ -41,20 +41,17 @@ class CentralisedSimulationConstructionTest(unittest.TestCase):
     """Test construction validation."""
 
     def _make_sim(self, **overrides):
-        kwargs: dict[str, Any] = cast(
-            dict[str, Any],
-            {
-                "model_cls": _DummyModel,
-                "train_datasets": _worker_datasets(),
-                "test_set": _dummy_dataset(),
-                "aggregator": Average,
-                "n": 4,
-                "f": 0,
-                "rounds": 3,
-                "batch_size": 8,
-                "lr": 0.1,
-            },
-        )
+        kwargs: dict[str, Any] = {
+            "model_cls": _DummyModel,
+            "train_datasets": _worker_datasets(),
+            "test_set": _dummy_dataset(),
+            "aggregator": Average,
+            "n": 4,
+            "f": 0,
+            "rounds": 3,
+            "batch_size": 8,
+            "lr": 0.1,
+        }
         kwargs.update(overrides)
         return CentralisedSimulation(**kwargs)
 

@@ -73,7 +73,7 @@ class InterfaceTest(unittest.TestCase):
     def test_the_interface_cannot_be_instantiated(self) -> None:
         """`MetricTable` is the contract, not a table."""
         with self.assertRaises(TypeError):
-            MetricTable()
+            MetricTable()  # ty:ignore[abstract-class-instantiation]
 
     def test_only_three_members_are_required(self) -> None:
         """Columns, length and rows are the whole obligation."""

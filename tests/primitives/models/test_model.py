@@ -109,7 +109,7 @@ class ModelTest(unittest.TestCase):
     def test_slots_prevent_arbitrary_attributes(self) -> None:
         """Cannot set arbitrary attributes on slotted instances."""
         with self.assertRaises(AttributeError):
-            self.model.extra = 42  # ty:ignore[unresolved-attribute]
+            self.model.extra = 42  # ty:ignore[missing-attribute]
 
     def _forward_backward(self) -> None:
         x = torch.randn(1, 3)

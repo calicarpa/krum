@@ -18,8 +18,8 @@ class _TargetsDataset(Dataset):
     def __len__(self) -> int:
         return len(self.data)
 
-    def __getitem__(self, i: int) -> tuple[torch.Tensor, torch.Tensor]:
-        return self.data[i], self.targets[i]
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
+        return self.data[index], self.targets[index]
 
 
 def _balanced_dataset(samples_per_class: int = 50, num_classes: int = 4) -> _TargetsDataset:
