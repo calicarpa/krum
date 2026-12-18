@@ -25,7 +25,7 @@ import os
 import platform
 import shutil
 import subprocess
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
@@ -618,7 +618,7 @@ def current_job() -> MetricRecorder | None:
 
 
 @contextmanager
-def bind_job(recorder: MetricRecorder) -> Iterator[MetricRecorder]:
+def bind_job(recorder: MetricRecorder) -> Generator[MetricRecorder]:
     """Make a job current for the duration of a block."""
     token = _CURRENT.set(recorder)
     try:

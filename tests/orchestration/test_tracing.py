@@ -286,14 +286,14 @@ class RuntimeDependencyTest(unittest.TestCase):
 
 def experiment_importing_at_runtime(amount) -> None:
     """Reach a helper by importing it inside the body, where no static read can see it."""
-    import krum_tracing_fixture  # ty: ignore[unresolved-import]
+    import krum_tracing_fixture  # ty: ignore[import-not-found]
 
     Metric("value", dtype=int).push(0, krum_tracing_fixture.compute(amount))
 
 
 def experiment_reading_at_runtime(amount) -> None:
     """Read a constant off a helper imported inside the body, calling nothing of it."""
-    import krum_tracing_fixture  # ty: ignore[unresolved-import]
+    import krum_tracing_fixture  # ty: ignore[import-not-found]
 
     Metric("value", dtype=int).push(0, amount * krum_tracing_fixture.SCALE)
 

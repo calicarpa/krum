@@ -56,11 +56,11 @@ experiments = [
 ]
 dev = [
     "pandas>=2.2.0",  # to exercise `MetricTable.to_pandas` in the tests
-    "pandas-stubs~=3.0.2",  # type stubs for `ty`; not needed at runtime
-    "pre-commit>=4.0.0",
-    "ruff>=0.15.22",
-    "ty>=0.0.61",
-    "sphinx>=8.1.3",
+    "pandas-stubs~=3.1.2",  # type stubs for `ty`; not needed at runtime
+    "pre-commit>=4.7.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+    "sphinx>=9.1.1",
     "sphinx-copybutton>=0.5.2",
     "sphinx-favicon>=1.0.1",
     "sphinx-togglebutton>=0.3.2",
@@ -76,7 +76,7 @@ Issues = "https://github.com/calicarpa/krum/issues"
 
 # ── Type checker (ty)
 [tool.ty.rules]
-invalid-method-override = "ignore"
+incompatible-method-override = "ignore"
 
 [tool.ty.src]
 include = ["krum", "tests"]
