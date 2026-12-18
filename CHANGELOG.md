@@ -3,6 +3,17 @@
 All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.1] — 2026-12-18
+
+Silence the empty drains that follow a completed sweep: reading metrics back
+no longer prints a bare "Sweep complete" table for each call.
+
+### Fixed
+
+- A drain of an empty queue prints neither a progress line nor a summary, so
+  reading several metrics back with `Orchestrator.get` after a sweep no longer
+  repeats empty summary tables.
+
 ## [0.10.0] — 2026-11-12
 
 Live progress display for sweeps: a drain can now draw on a stream or renderer
