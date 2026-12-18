@@ -492,4 +492,4 @@ class CentralisedSimulation:
         self._model.module.zero_grad()
         loss = self.loss_fn(self._model.module(x), y)
         loss.backward()
-        return self._model.gradients.clone()
+        return self._model.relink_gradients().clone()
