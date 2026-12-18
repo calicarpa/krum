@@ -14,7 +14,7 @@ from krum.primitives.aggregators.geometric_median import GeometricMedian
 from krum.primitives.aggregators.median import Median
 from krum.primitives.aggregators.medoid import Medoid
 from krum.primitives.aggregators.multikrum import MultiKrum
-from krum.primitives.aggregators.sign import Sign
+from krum.primitives.aggregators.sign import Coin, Sign
 from krum.primitives.aggregators.trimmed_mean import TrimmedMean
 
 
@@ -60,15 +60,13 @@ class SignPolicyTest(unittest.TestCase):
             Sign[Average].expected(0, 0)
 
     def test_expected_rejects_invalid_tie_policy(self) -> None:
-        """Invalid tie or coin values and combined policies are rejected."""
+        """Invalid tie values and coin probabilities are rejected."""
         with self.assertRaises(ValueError):
             Sign[Average].expected(1, 2, tie=0)
         with self.assertRaises(ValueError):
-            Sign[Average].expected(1, 2, coin=1.5)
+            Coin(1.5)
         with self.assertRaises(ValueError):
-            Sign[Average].expected(1, 2, tie=-1, coin=0.5)
-        with self.assertRaises(ValueError):
-            Sign[Average].expected(1, 2, tie=1, coin=0.5)
+            Coin(-0.1)
 
     def test_rejects_bad_tie_policy(self) -> None:
         """Invalid tie policy is rejected on the tensor path too."""
@@ -76,11 +74,7 @@ class SignPolicyTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Sign[Average].aggregate(grads, tie=0)
         with self.assertRaises(ValueError):
-            Sign[Average].aggregate(grads, coin=1.5)
-        with self.assertRaises(ValueError):
-            Sign[Average].aggregate(grads, tie=-1, coin=0.5)
-        with self.assertRaises(ValueError):
-            Sign[Average].aggregate(grads, tie=1, coin=0.5)
+            Sign[Average].aggregate(grads, tie=2)
 
     def test_rejects_bad_input(self) -> None:
         """Empty, non-2-D and non-floating inputs are rejected."""
@@ -102,8 +96,8 @@ class SignPolicyTest(unittest.TestCase):
             (2, 4, {"tie": -1}, Fraction(-1)),
             (0, 5, {}, Fraction(-1)),
             (5, 5, {}, Fraction(1)),
-            (2, 4, {"coin": Fraction(1, 2)}, Fraction(0)),
-            (2, 4, {"coin": Fraction(1, 4)}, Fraction(-1, 2)),
+            (2, 4, {"tie": Coin(Fraction(1, 2))}, Fraction(0)),
+            (2, 4, {"tie": Coin(Fraction(1, 4))}, Fraction(-1, 2)),
         )
         for total, voters, options, expected in cases:
             self.assertEqual(Sign[Average].expected(total, voters, **options), expected, (total, voters, options))
@@ -141,14 +135,14 @@ class SignAggregateTest(unittest.TestCase):
     def test_coin_extremes_are_deterministic(self) -> None:
         """Coins 0 and 1 resolve ties deterministically."""
         gradients = torch.tensor([[1.0], [-1.0]])
-        self.assertEqual(Sign[Average].aggregate(gradients, coin=0.0).item(), -1.0)
-        self.assertEqual(Sign[Average].aggregate(gradients, coin=1.0).item(), 1.0)
+        self.assertEqual(Sign[Average].aggregate(gradients, tie=Coin(0.0)).item(), -1.0)
+        self.assertEqual(Sign[Average].aggregate(gradients, tie=Coin(1.0)).item(), 1.0)
 
     def test_coin_draws_at_the_tie(self) -> None:
         """The coin is sampled only on tied coordinates."""
         gradients = torch.tensor([[1.0] * 4000, [-1.0] * 4000])
         generator = torch.Generator().manual_seed(0)
-        output = Sign[Average].aggregate(gradients, coin=Fraction(1, 4), generator=generator)
+        output = Sign[Average].aggregate(gradients, tie=Coin(Fraction(1, 4)), generator=generator)
         positives = int((output > 0).sum())
         self.assertGreaterEqual(positives, 850)
         self.assertLessEqual(positives, 1150)
@@ -158,8 +152,8 @@ class SignAggregateTest(unittest.TestCase):
         gradients = torch.tensor([[1.0] * 32, [-1.0] * 32])
         first = torch.Generator().manual_seed(7)
         second = torch.Generator().manual_seed(7)
-        first_out = Sign[Average].aggregate(gradients, coin=Fraction(1, 2), generator=first)
-        second_out = Sign[Average].aggregate(gradients, coin=Fraction(1, 2), generator=second)
+        first_out = Sign[Average].aggregate(gradients, tie=Coin(Fraction(1, 2)), generator=first)
+        second_out = Sign[Average].aggregate(gradients, tie=Coin(Fraction(1, 2)), generator=second)
         self.assertTrue(torch.equal(first_out, second_out))
 
     def test_preserves_dtype_and_writes_into_out(self) -> None:
@@ -182,17 +176,17 @@ class SignRuleDelegationTest(unittest.TestCase):
 
     def test_median_and_trimmed_collapse_to_average(self) -> None:
         """On signs, the median and trimmed mean agree with majority vote."""
-        coin = Fraction(1, 3)
+        coin = Coin(Fraction(1, 3))
         for voters in range(2, 13):
             trim = {"f": (voters - 1) // 2}
             for total in range(voters + 1):
                 expected = Sign[Average].expected(total, voters)
                 self.assertEqual(Sign[Median].expected(total, voters), expected, (total, voters))
                 self.assertEqual(Sign[TrimmedMean].expected(total, voters, **trim), expected, (total, voters))
-                expected_coin = Sign[Average].expected(total, voters, coin=coin)
-                self.assertEqual(Sign[Median].expected(total, voters, coin=coin), expected_coin, (total, voters))
+                expected_coin = Sign[Average].expected(total, voters, tie=coin)
+                self.assertEqual(Sign[Median].expected(total, voters, tie=coin), expected_coin, (total, voters))
                 self.assertEqual(
-                    Sign[TrimmedMean].expected(total, voters, coin=coin, **trim), expected_coin, (total, voters)
+                    Sign[TrimmedMean].expected(total, voters, tie=coin, **trim), expected_coin, (total, voters)
                 )
 
     def test_trimmed_forwards_f(self) -> None:
@@ -214,8 +208,8 @@ class SignRuleDelegationTest(unittest.TestCase):
                     (total, n, f),
                 )
                 self.assertEqual(
-                    Sign[MultiKrum].expected(total, n, coin=Fraction(1, 2), n=n, f=f, m=m),
-                    Sign[Average].expected(total, n, coin=Fraction(1, 2)),
+                    Sign[MultiKrum].expected(total, n, tie=Coin(Fraction(1, 2)), n=n, f=f, m=m),
+                    Sign[Average].expected(total, n, tie=Coin(Fraction(1, 2))),
                     (total, n, f),
                 )
 
@@ -232,7 +226,7 @@ class SignRuleDelegationTest(unittest.TestCase):
         self.assertEqual(Sign[Aksel].aggregate(gradients, f=0).item(), 1.0)
         self.assertEqual(Sign[Aksel].aggregate(gradients, f=0, tie=-1).item(), -1.0)
         self.assertEqual(Sign[Aksel].expected(2, 4, f=0), 1)
-        self.assertEqual(Sign[Aksel].expected(2, 4, f=0, coin=Fraction(1, 4)), Fraction(-1, 2))
+        self.assertEqual(Sign[Aksel].expected(2, 4, f=0, tie=Coin(Fraction(1, 4))), Fraction(-1, 2))
         with self.assertRaises(ValueError):
             Sign[Aksel].aggregate(torch.ones(4, 1), f=2)
 

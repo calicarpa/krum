@@ -3,14 +3,15 @@
 ``Sign[F]`` applies the existing :class:`~krum.primitives.aggregators.Aggregator`
 rule ``F`` to the coordinate-wise signs of the worker gradients, signs the
 result, and resolves exact ties with a shared policy: a deterministic ``tie``
-sign, or a ``coin`` drawn with probability ``q`` of returning ``+1``. On the
-binary alphabet average, median and trimmed mean collapse to a count of ``+1``
-votes, but each variant still delegates to the requested krum base rule.
+sign, or a :class:`Coin` drawn with probability ``q`` of returning ``+1``. On
+the binary alphabet average, median and trimmed mean collapse to a count of
+``+1`` votes, but each variant still delegates to the requested krum base rule.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, ClassVar
 
@@ -28,17 +29,30 @@ from torch import (
 from krum.primitives.aggregators import Aggregator
 
 
-def _check(tie: int | None, coin: Fraction | float | None) -> None:
-    """Validate the mutually exclusive tie policy shared by every binary rule."""
-    if tie is not None:
-        if tie not in (-1, 1):
-            msg = f"Invalid tie convention, got {tie!r}, expected 1 or -1"
+@dataclass(frozen=True)
+class Coin:
+    """Random tie policy returning ``+1`` with probability ``q``.
+
+    Args:
+        q: Probability of returning ``+1`` on a tied coordinate, in
+            :math:`[0, 1]`.
+    """
+
+    q: Fraction | float
+
+    def __post_init__(self) -> None:
+        """Reject probabilities outside [0, 1]."""
+        if not 0 <= self.q <= 1:
+            msg = f"Invalid coin probability, got {self.q!r}, expected 0 <= q <= 1"
             raise ValueError(msg)
-        if coin is not None:
-            msg = "tie and coin are mutually exclusive; pass one tie policy"
-            raise ValueError(msg)
-    if coin is not None and not 0 <= coin <= 1:
-        msg = f"Invalid coin probability, got {coin!r}, expected 0 <= coin <= 1"
+
+
+def _check(tie: int | Coin) -> None:
+    """Validate the tie policy shared by every binary rule."""
+    if isinstance(tie, Coin):
+        return
+    if tie not in (-1, 1):
+        msg = f"Invalid tie convention, got {tie!r}, expected 1 or -1 or a Coin"
         raise ValueError(msg)
 
 
@@ -53,8 +67,8 @@ class Sign(Aggregator):
         Sign[TrimmedMean].aggregate(gradients, f=2)
 
     The result is a sign vector, and an exactly tied coordinate is resolved by
-    the ``tie`` convention or by a ``coin``, as asked. Each parameterization
-    is cached, so ``Sign[Average] is Sign[Average]``.
+    the ``tie`` policy: a deterministic ``1`` or ``-1``, or a :class:`Coin`.
+    Each parameterization is cached, so ``Sign[Average] is Sign[Average]``.
     """
 
     base: ClassVar[type[Aggregator]]
@@ -91,8 +105,7 @@ class Sign(Aggregator):
         /,
         out: Tensor | None = None,
         *,
-        tie: int | None = None,
-        coin: Fraction | float | None = None,
+        tie: int | Coin = 1,
         generator: Generator | None = None,
         **specialized: Any,
     ) -> Tensor:
@@ -105,13 +118,11 @@ class Sign(Aggregator):
             out: Optional pre-allocated tensor of shape :math:`(d,)` to write
                 the result into and return. It must have the input ``dtype``
                 and ``device``.
-            tie: Sign returned on an exactly tied coordinate, either ``1`` or
-                ``-1``. Mutually exclusive with ``coin``. When both are omitted,
-                the default is ``1``, matching ``sign(0) = +1``.
-            coin: Probability in :math:`[0, 1]` that a tied coordinate returns
-                ``+1``. Mutually exclusive with ``tie``.
-            generator: Optional generator used for the coin draw. It must live
-                on the input device.
+            tie: Tie policy for an exactly tied coordinate: deterministic
+                ``1`` (the default, matching ``sign(0) = +1``), deterministic
+                ``-1``, or :class:`Coin` for a random draw.
+            generator: Optional generator used for a :class:`Coin` draw. It
+                must live on the input device.
             **specialized: Keyword-only arguments forwarded to the base rule,
                 such as :math:`f` for the trimmed mean.
 
@@ -126,7 +137,7 @@ class Sign(Aggregator):
             ValueError: If the tie policy is invalid, or if the input is empty
                 or not a batch of gradients.
         """
-        _check(tie, coin)
+        _check(tie)
         base = cls._base()
         if not isinstance(gradients, Tensor):
             items = list(gradients)
@@ -144,12 +155,11 @@ class Sign(Aggregator):
         values = base.aggregate(signs, **specialized)
         held = values > 0
         tied = values == 0
-        if coin is None:
-            if tie != -1:
-                held = held | tied
-        else:
-            draw = rand(tied.shape, generator=generator, device=values.device) < float(coin)
+        if isinstance(tie, Coin):
+            draw = rand(tied.shape, generator=generator, device=values.device) < float(tie.q)
             held = where(tied, draw, held)
+        elif tie == 1:
+            held = held | tied
         return where(held, signs.new_tensor(1), signs.new_tensor(-1), out=out)
 
     @classmethod
@@ -158,8 +168,7 @@ class Sign(Aggregator):
         total: int,
         voters: int,
         *,
-        tie: int | None = None,
-        coin: Fraction | float | None = None,
+        tie: int | Coin = 1,
         **specialized: Any,
     ) -> Fraction:
         r"""Return the expectation of the sign at ``total`` +1 votes out of ``voters``.
@@ -171,11 +180,9 @@ class Sign(Aggregator):
             total: Number of ``+1`` votes in the column, from ``0`` to
                 ``voters``.
             voters: Total number of workers voting in the column.
-            tie: Sign returned on an exactly tied coordinate, either ``1`` or
-                ``-1``. Mutually exclusive with ``coin``. When both are omitted,
-                the default is ``1``.
-            coin: Probability in :math:`[0, 1]` that a tied coordinate returns
-                ``+1``. Mutually exclusive with ``tie``.
+            tie: Tie policy for an exactly tied coordinate: deterministic
+                ``1`` (the default), deterministic ``-1``, or :class:`Coin`
+                for expected sign :math:`2q - 1`.
             **specialized: Keyword-only arguments forwarded to the base rule.
 
         Returns:
@@ -187,16 +194,16 @@ class Sign(Aggregator):
             ValueError: If the tie policy is invalid, or if ``total`` is not
                 between ``0`` and ``voters``.
         """
-        _check(tie, coin)
+        _check(tie)
         cls._base()
         value = cls._value(total, voters, **specialized)
         if value > 0:
             return Fraction(1)
         if value < 0:
             return Fraction(-1)
-        if coin is not None:
-            return 2 * Fraction(coin) - 1
-        return Fraction(1 if tie is None else tie)
+        if isinstance(tie, Coin):
+            return 2 * Fraction(tie.q) - 1
+        return Fraction(tie)
 
     @classmethod
     def _value(cls, total: int, voters: int, **specialized: Any) -> float:

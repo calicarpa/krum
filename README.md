@@ -89,7 +89,7 @@ This installs all linting, type-checking, and documentation tools.
   Bulyan, Brute, GeometricMedian, Medoid, Aksel, Nearest Neighbor Average
 - **Generic binary sign wrapper**: `Sign[F]` applies any aggregator `F` to
   the coordinate-wise signs of worker gradients, with a shared deterministic
-  or coin tie policy and exact expected-value analysis via `expected()`
+  or `Coin(q)` tie policy and exact expected-value analysis via `expected()`
 - **5 attack strategies**: SignFlip, ALIE, Gaussian, FullGradientNegation,
   SmallPerturbation
 - **Data partitioning**: IID and non-IID per-worker splits via a single
