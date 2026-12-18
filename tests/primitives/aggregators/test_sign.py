@@ -14,7 +14,7 @@ from krum.primitives.aggregators.geometric_median import GeometricMedian
 from krum.primitives.aggregators.median import Median
 from krum.primitives.aggregators.medoid import Medoid
 from krum.primitives.aggregators.multikrum import MultiKrum
-from krum.primitives.aggregators.sign import Coin, Sign
+from krum.primitives.aggregators.sign import Sign
 from krum.primitives.aggregators.trimmed_mean import TrimmedMean
 
 
@@ -60,21 +60,21 @@ class SignPolicyTest(unittest.TestCase):
             Sign[Average].expected(0, 0)
 
     def test_expected_rejects_invalid_tie_policy(self) -> None:
-        """Invalid tie values and coin probabilities are rejected."""
+        """Invalid tie signs and probabilities are rejected."""
         with self.assertRaises(ValueError):
-            Sign[Average].expected(1, 2, tie=0)
+            Sign[Average].expected(1, 2, tie=2)
         with self.assertRaises(ValueError):
-            Coin(1.5)
+            Sign[Average].expected(1, 2, tie=-0.5)
         with self.assertRaises(ValueError):
-            Coin(-0.1)
+            Sign[Average].expected(1, 2, tie=Fraction(-1, 2))
 
     def test_rejects_bad_tie_policy(self) -> None:
         """Invalid tie policy is rejected on the tensor path too."""
         grads = torch.tensor([[1.0], [1.0]])
         with self.assertRaises(ValueError):
-            Sign[Average].aggregate(grads, tie=0)
-        with self.assertRaises(ValueError):
             Sign[Average].aggregate(grads, tie=2)
+        with self.assertRaises(ValueError):
+            Sign[Average].aggregate(grads, tie=Fraction(3, 2))
 
     def test_rejects_bad_input(self) -> None:
         """Empty, non-2-D and non-floating inputs are rejected."""
@@ -96,8 +96,10 @@ class SignPolicyTest(unittest.TestCase):
             (2, 4, {"tie": -1}, Fraction(-1)),
             (0, 5, {}, Fraction(-1)),
             (5, 5, {}, Fraction(1)),
-            (2, 4, {"tie": Coin(Fraction(1, 2))}, Fraction(0)),
-            (2, 4, {"tie": Coin(Fraction(1, 4))}, Fraction(-1, 2)),
+            (2, 4, {"tie": Fraction(1, 2)}, Fraction(0)),
+            (2, 4, {"tie": Fraction(1, 4)}, Fraction(-1, 2)),
+            (2, 4, {"tie": Fraction(3, 4)}, Fraction(1, 2)),
+            (2, 4, {"tie": 0.75}, Fraction(1, 2)),
         )
         for total, voters, options, expected in cases:
             self.assertEqual(Sign[Average].expected(total, voters, **options), expected, (total, voters, options))
@@ -135,25 +137,25 @@ class SignAggregateTest(unittest.TestCase):
     def test_coin_extremes_are_deterministic(self) -> None:
         """Coins 0 and 1 resolve ties deterministically."""
         gradients = torch.tensor([[1.0], [-1.0]])
-        self.assertEqual(Sign[Average].aggregate(gradients, tie=Coin(0.0)).item(), -1.0)
-        self.assertEqual(Sign[Average].aggregate(gradients, tie=Coin(1.0)).item(), 1.0)
+        self.assertEqual(Sign[Average].aggregate(gradients, tie=0.0).item(), -1.0)
+        self.assertEqual(Sign[Average].aggregate(gradients, tie=1.0).item(), 1.0)
 
-    def test_coin_draws_at_the_tie(self) -> None:
-        """The coin is sampled only on tied coordinates."""
+    def test_probabilistic_tie_draws_at_the_tie(self) -> None:
+        """A probabilistic tie is sampled only on tied coordinates."""
         gradients = torch.tensor([[1.0] * 4000, [-1.0] * 4000])
         generator = torch.Generator().manual_seed(0)
-        output = Sign[Average].aggregate(gradients, tie=Coin(Fraction(1, 4)), generator=generator)
+        output = Sign[Average].aggregate(gradients, tie=Fraction(1, 4), generator=generator)
         positives = int((output > 0).sum())
         self.assertGreaterEqual(positives, 850)
         self.assertLessEqual(positives, 1150)
 
-    def test_coin_is_reproducible_with_generator(self) -> None:
+    def test_biased_tie_is_reproducible_with_generator(self) -> None:
         """The same generator seed reproduces the same draws."""
         gradients = torch.tensor([[1.0] * 32, [-1.0] * 32])
         first = torch.Generator().manual_seed(7)
         second = torch.Generator().manual_seed(7)
-        first_out = Sign[Average].aggregate(gradients, tie=Coin(Fraction(1, 2)), generator=first)
-        second_out = Sign[Average].aggregate(gradients, tie=Coin(Fraction(1, 2)), generator=second)
+        first_out = Sign[Average].aggregate(gradients, tie=Fraction(3, 4), generator=first)
+        second_out = Sign[Average].aggregate(gradients, tie=Fraction(3, 4), generator=second)
         self.assertTrue(torch.equal(first_out, second_out))
 
     def test_preserves_dtype_and_writes_into_out(self) -> None:
@@ -176,7 +178,7 @@ class SignRuleDelegationTest(unittest.TestCase):
 
     def test_median_and_trimmed_collapse_to_average(self) -> None:
         """On signs, the median and trimmed mean agree with majority vote."""
-        coin = Coin(Fraction(1, 3))
+        coin = Fraction(1, 3)
         for voters in range(2, 13):
             trim = {"f": (voters - 1) // 2}
             for total in range(voters + 1):
@@ -208,8 +210,8 @@ class SignRuleDelegationTest(unittest.TestCase):
                     (total, n, f),
                 )
                 self.assertEqual(
-                    Sign[MultiKrum].expected(total, n, tie=Coin(Fraction(1, 2)), n=n, f=f, m=m),
-                    Sign[Average].expected(total, n, tie=Coin(Fraction(1, 2))),
+                    Sign[MultiKrum].expected(total, n, tie=Fraction(1, 2), n=n, f=f, m=m),
+                    Sign[Average].expected(total, n, tie=Fraction(1, 2)),
                     (total, n, f),
                 )
 
@@ -226,7 +228,7 @@ class SignRuleDelegationTest(unittest.TestCase):
         self.assertEqual(Sign[Aksel].aggregate(gradients, f=0).item(), 1.0)
         self.assertEqual(Sign[Aksel].aggregate(gradients, f=0, tie=-1).item(), -1.0)
         self.assertEqual(Sign[Aksel].expected(2, 4, f=0), 1)
-        self.assertEqual(Sign[Aksel].expected(2, 4, f=0, tie=Coin(Fraction(1, 4))), Fraction(-1, 2))
+        self.assertEqual(Sign[Aksel].expected(2, 4, f=0, tie=Fraction(1, 4)), Fraction(-1, 2))
         with self.assertRaises(ValueError):
             Sign[Aksel].aggregate(torch.ones(4, 1), f=2)
 

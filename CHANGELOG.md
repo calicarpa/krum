@@ -9,7 +9,8 @@ All notable changes to this project are documented here. This project follows
 
 - `Sign[F]`, a generic binary (one-bit) aggregation wrapper over any existing
   `Aggregator` subclass. It signs the worker gradients, applies `F`, and
-  resolves exact ties with a deterministic `tie` sign or a `Coin(q)` probability.
+  resolves exact ties with a deterministic `tie` sign or a biased tie
+  probability in `[0, 1]`.
 - `Sign[F].expected(...)` returns the exact expected sign as a fraction for
   analysis, without sampling.
 

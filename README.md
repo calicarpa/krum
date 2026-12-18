@@ -88,8 +88,9 @@ This installs all linting, type-checking, and documentation tools.
 - **11 aggregation rules**: Average, Median, Trimmed Mean, Krum, MultiKrum,
   Bulyan, Brute, GeometricMedian, Medoid, Aksel, Nearest Neighbor Average
 - **Generic binary sign wrapper**: `Sign[F]` applies any aggregator `F` to
-  the coordinate-wise signs of worker gradients, with a shared deterministic
-  or `Coin(q)` tie policy and exact expected-value analysis via `expected()`
+  the coordinate-wise signs of worker gradients, with a deterministic or
+  biased probability tie policy and exact expected-value analysis via
+  `expected()`
 - **5 attack strategies**: SignFlip, ALIE, Gaussian, FullGradientNegation,
   SmallPerturbation
 - **Data partitioning**: IID and non-IID per-worker splits via a single

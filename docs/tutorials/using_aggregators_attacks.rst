@@ -122,9 +122,10 @@ Two rules deserve a caveat:
 parameterizes over any existing aggregation rule ``F``. It signs the worker
 gradients, applies ``F`` to those signs, signs the result, and resolves exact
 ties with a shared policy: a deterministic ``tie`` sign (``+1`` by default, or
-``-1``), or a ``Coin(q)`` drawn with probability ``q`` of returning ``+1``.
-Its ``expected(total, voters, ...)`` classmethod returns the exact expected
-sign in fractions instead of sampling, for analysis.
+``-1``), or a biased tie probability ``q`` in ``[0, 1]`` of returning ``+1``
+(for example ``Fraction(3, 4)`` or ``0.75``). Its
+``expected(total, voters, ...)`` classmethod returns the exact expected sign
+in fractions instead of sampling, for analysis.
 
 .. code-block:: python
 
@@ -136,7 +137,7 @@ sign in fractions instead of sampling, for analysis.
    from krum.primitives.aggregators.median import Median
    from krum.primitives.aggregators.medoid import Medoid
    from krum.primitives.aggregators.multikrum import MultiKrum
-   from krum.primitives.aggregators.sign import Coin, Sign
+   from krum.primitives.aggregators.sign import Sign
    from krum.primitives.aggregators.trimmed_mean import TrimmedMean
 
    # Majority vote over signs, deterministic tie to +1
@@ -147,7 +148,10 @@ sign in fractions instead of sampling, for analysis.
 
    # Tied coordinates drawn as +1 with probability 1/4
    generator = torch.Generator().manual_seed(0)
-   result = Sign[Average].aggregate(gradients, tie=Coin(Fraction(1, 4)), generator=generator)
+   result = Sign[Average].aggregate(gradients, tie=Fraction(1, 4), generator=generator)
+
+   # A biased tie can also be written as a float
+   result = Sign[Average].aggregate(gradients, tie=0.75, generator=generator)
 
    # Rule-specific configuration is forwarded to the krum base
    result = Sign[MultiKrum].aggregate(gradients, n=10, f=2)
