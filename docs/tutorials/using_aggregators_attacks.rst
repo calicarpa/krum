@@ -118,6 +118,58 @@ Two rules deserve a caveat:
   mixing rule of the decentralised MoNNA simulation and also works
   in the parameter-server setting when passed as ``aggregator``.
 
+**Binary (one-bit) aggregation.** :class:`~krum.primitives.aggregators.sign.Sign`
+parameterizes over any existing aggregation rule ``F``. It signs the worker
+gradients, applies ``F`` to those signs, signs the result, and resolves exact
+ties with a shared policy: a deterministic ``tie`` sign (default ``+1``) or a
+``coin`` drawn with probability ``q`` of returning ``+1``. Its
+``expected(total, voters, ...)`` classmethod returns the exact expected sign
+in fractions instead of sampling, for analysis.
+
+.. code-block:: python
+
+   from fractions import Fraction
+   from krum.primitives.aggregators.average import Average
+   from krum.primitives.aggregators.aksel import Aksel
+   from krum.primitives.aggregators.bulyan import Bulyan
+   from krum.primitives.aggregators.geometric_median import GeometricMedian
+   from krum.primitives.aggregators.median import Median
+   from krum.primitives.aggregators.medoid import Medoid
+   from krum.primitives.aggregators.multikrum import MultiKrum
+   from krum.primitives.aggregators.sign import Sign
+   from krum.primitives.aggregators.trimmed_mean import TrimmedMean
+
+   # Majority vote over signs, deterministic tie to +1
+   result = Sign[Average].aggregate(gradients)
+
+   # Tied coordinates to -1
+   result = Sign[Average].aggregate(gradients, tie=-1)
+
+   # Tied coordinates drawn as +1 with probability 1/4
+   generator = torch.Generator().manual_seed(0)
+   result = Sign[Average].aggregate(gradients, coin=Fraction(1, 4), generator=generator)
+
+   # Rule-specific configuration is forwarded to the krum base
+   result = Sign[MultiKrum].aggregate(gradients, n=10, f=2)
+   result = Sign[TrimmedMean].aggregate(gradients, f=2)
+   result = Sign[Bulyan].aggregate(gradients, n=10, f=1)
+
+   # The same generic class covers median, medoid, AKSEL and geometric median
+   result = Sign[Median].aggregate(gradients)
+   result = Sign[Medoid].aggregate(gradients, n=10, f=2)
+   result = Sign[Aksel].aggregate(gradients, f=2)
+   result = Sign[GeometricMedian].aggregate(gradients, n=10, f=2)
+
+   # Exact expected sign on one coordinate with 3 +1 votes out of 5
+   expected = Sign[Average].expected(3, 5)  # Fraction(1, 1)
+
+.. note::
+
+   On the sign alphabet, :class:`~krum.primitives.aggregators.median.Median`
+   and :class:`~krum.primitives.aggregators.trimmed_mean.TrimmedMean` collapse to
+   :class:`~krum.primitives.aggregators.average.Average`. Each ``Sign[F]`` variant
+   still delegates to its own krum base rule rather than sharing a count formula.
+
 Attacks
 -------
 

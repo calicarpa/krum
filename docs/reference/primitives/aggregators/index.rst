@@ -21,6 +21,7 @@ Available aggregators
    classes/medoid
    classes/nearest_neighbor_average
    classes/aksel
+   classes/sign
 
 Base class
 -----------

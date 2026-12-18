@@ -3,6 +3,16 @@
 All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `Sign[F]`, a generic binary (one-bit) aggregation wrapper over any existing
+  `Aggregator` subclass. It signs the worker gradients, applies `F`, and
+  resolves exact ties with a deterministic `tie` sign or a `coin` probability.
+- `Sign[F].expected(...)` returns the exact expected sign as a fraction for
+  analysis, without sampling.
+
 ## [0.10.1] — 2026-12-18
 
 Silence the empty drains that follow a completed sweep: reading metrics back
