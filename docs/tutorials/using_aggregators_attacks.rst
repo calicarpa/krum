@@ -174,6 +174,12 @@ in fractions instead of sampling, for analysis.
    :class:`~krum.primitives.aggregators.average.Average`. Each ``Sign[F]`` variant
    still delegates to its own krum base rule rather than sharing a count formula.
 
+   Common one-bit rule names map directly onto the generic wrapper:
+
+   - majority vote: ``Sign[Average]``;
+   - median vote: ``Sign[Median]``;
+   - trimmed majority: ``Sign[TrimmedMean]`` with ``f``.
+
 Attacks
 -------
 
