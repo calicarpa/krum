@@ -248,6 +248,46 @@ class CentralisedSimulationStepTest(unittest.TestCase):
         sim.step()
         self.assertEqual(sim._current_round, 1)
 
+    def test_compute_full_gradient_matches_independent_full_dataset_gradient(self) -> None:
+        """Full-gradient negation must receive the current full-dataset gradient.
+
+        Regression test for ``_compute_full_gradient`` returning a stale cached
+        flat gradient view after ``zero_grad(set_to_none=True)`` replaced the
+        module's ``.grad`` tensors.
+        """
+        from torch.utils.data import ConcatDataset, DataLoader
+
+        sim = CentralisedSimulation(
+            model_cls=_DummyModel,
+            train_datasets=_worker_datasets(count=4, samples=8),
+            test_set=_dummy_dataset(),
+            aggregator=Average,
+            n=4,
+            f=0,
+            rounds=1,
+            batch_size=8,
+            lr=0.1,
+        )
+        sim.setup()
+        sim.step()  # Leaves a cached flat gradient view pointing to earlier buffers.
+
+        injected = sim._compute_full_gradient()
+
+        assert sim._model is not None
+        module = sim._model.module
+        module.zero_grad()
+        full = ConcatDataset(sim.train_datasets)
+        xs, ys = next(iter(DataLoader(full, batch_size=len(full))))
+        xs, ys = xs.to(sim.device), ys.to(sim.device)
+        sim.loss_fn(module(xs), ys).backward()
+        expected_parts = []
+        for parameter in module.parameters():
+            assert parameter.grad is not None
+            expected_parts.append(parameter.grad.flatten())
+        expected = torch.cat(expected_parts)
+
+        torch.testing.assert_close(injected, expected)
+
     def test_worker_gradients_are_distinct(self) -> None:
         """Honest workers on different data shards must produce distinct gradients.
 
