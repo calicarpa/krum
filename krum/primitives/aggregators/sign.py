@@ -28,18 +28,18 @@ from torch import (
 from krum.primitives.aggregators import Aggregator
 
 
-def _check(tie: int, coin: Fraction | float | None) -> None:
-    """Validate the tie policy shared by every binary rule."""
-    if tie not in (-1, 1):
-        msg = f"Invalid tie convention, got {tie!r}, expected 1 or -1"
+def _check(tie: int | None, coin: Fraction | float | None) -> None:
+    """Validate the mutually exclusive tie policy shared by every binary rule."""
+    if tie is not None:
+        if tie not in (-1, 1):
+            msg = f"Invalid tie convention, got {tie!r}, expected 1 or -1"
+            raise ValueError(msg)
+        if coin is not None:
+            msg = "tie and coin are mutually exclusive; pass one tie policy"
+            raise ValueError(msg)
+    if coin is not None and not 0 <= coin <= 1:
+        msg = f"Invalid coin probability, got {coin!r}, expected 0 <= coin <= 1"
         raise ValueError(msg)
-    if coin is not None:
-        if tie != 1:
-            msg = "Expected the default tie=1 when coin is given; the coin decides the tie"
-            raise ValueError(msg)
-        if not 0 <= coin <= 1:
-            msg = f"Invalid coin probability, got {coin!r}, expected 0 <= coin <= 1"
-            raise ValueError(msg)
 
 
 class Sign(Aggregator):
@@ -91,7 +91,7 @@ class Sign(Aggregator):
         /,
         out: Tensor | None = None,
         *,
-        tie: int = 1,
+        tie: int | None = None,
         coin: Fraction | float | None = None,
         generator: Generator | None = None,
         **specialized: Any,
@@ -105,11 +105,11 @@ class Sign(Aggregator):
             out: Optional pre-allocated tensor of shape :math:`(d,)` to write
                 the result into and return. It must have the input ``dtype``
                 and ``device``.
-            tie: Sign returned on an exactly tied coordinate when ``coin`` is
-                ``None``, either ``1`` or ``-1``. The default ``1`` matches
-                ``sign(0) = +1``.
+            tie: Sign returned on an exactly tied coordinate, either ``1`` or
+                ``-1``. Mutually exclusive with ``coin``. When both are omitted,
+                the default is ``1``, matching ``sign(0) = +1``.
             coin: Probability in :math:`[0, 1]` that a tied coordinate returns
-                ``+1``. When given, ``tie`` must keep its default value.
+                ``+1``. Mutually exclusive with ``tie``.
             generator: Optional generator used for the coin draw. It must live
                 on the input device.
             **specialized: Keyword-only arguments forwarded to the base rule,
@@ -145,7 +145,7 @@ class Sign(Aggregator):
         held = values > 0
         tied = values == 0
         if coin is None:
-            if tie == 1:
+            if tie != -1:
                 held = held | tied
         else:
             draw = rand(tied.shape, generator=generator, device=values.device) < float(coin)
@@ -158,7 +158,7 @@ class Sign(Aggregator):
         total: int,
         voters: int,
         *,
-        tie: int = 1,
+        tie: int | None = None,
         coin: Fraction | float | None = None,
         **specialized: Any,
     ) -> Fraction:
@@ -171,10 +171,11 @@ class Sign(Aggregator):
             total: Number of ``+1`` votes in the column, from ``0`` to
                 ``voters``.
             voters: Total number of workers voting in the column.
-            tie: Sign returned on an exactly tied coordinate when ``coin`` is
-                ``None``, either ``1`` or ``-1``.
+            tie: Sign returned on an exactly tied coordinate, either ``1`` or
+                ``-1``. Mutually exclusive with ``coin``. When both are omitted,
+                the default is ``1``.
             coin: Probability in :math:`[0, 1]` that a tied coordinate returns
-                ``+1``. When given, ``tie`` must keep its default value.
+                ``+1``. Mutually exclusive with ``tie``.
             **specialized: Keyword-only arguments forwarded to the base rule.
 
         Returns:
@@ -195,7 +196,7 @@ class Sign(Aggregator):
             return Fraction(-1)
         if coin is not None:
             return 2 * Fraction(coin) - 1
-        return Fraction(tie)
+        return Fraction(1 if tie is None else tie)
 
     @classmethod
     def _value(cls, total: int, voters: int, **specialized: Any) -> float:

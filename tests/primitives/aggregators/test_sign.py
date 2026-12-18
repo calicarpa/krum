@@ -60,13 +60,15 @@ class SignPolicyTest(unittest.TestCase):
             Sign[Average].expected(0, 0)
 
     def test_expected_rejects_invalid_tie_policy(self) -> None:
-        """Invalid tie or coin values are rejected."""
+        """Invalid tie or coin values and combined policies are rejected."""
         with self.assertRaises(ValueError):
             Sign[Average].expected(1, 2, tie=0)
         with self.assertRaises(ValueError):
             Sign[Average].expected(1, 2, coin=1.5)
         with self.assertRaises(ValueError):
             Sign[Average].expected(1, 2, tie=-1, coin=0.5)
+        with self.assertRaises(ValueError):
+            Sign[Average].expected(1, 2, tie=1, coin=0.5)
 
     def test_rejects_bad_tie_policy(self) -> None:
         """Invalid tie policy is rejected on the tensor path too."""
@@ -77,6 +79,8 @@ class SignPolicyTest(unittest.TestCase):
             Sign[Average].aggregate(grads, coin=1.5)
         with self.assertRaises(ValueError):
             Sign[Average].aggregate(grads, tie=-1, coin=0.5)
+        with self.assertRaises(ValueError):
+            Sign[Average].aggregate(grads, tie=1, coin=0.5)
 
     def test_rejects_bad_input(self) -> None:
         """Empty, non-2-D and non-floating inputs are rejected."""
