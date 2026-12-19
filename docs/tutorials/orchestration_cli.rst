@@ -49,8 +49,10 @@ The ``krum`` command groups:
 Declaring a campaign
 --------------------
 
-Create an ``experiment.py`` that returns a :class:`~krum.orchestration.Campaign`.
-A campaign contains phases; each phase contains independent experiments.
+Create a ``campaign.py`` that returns a :class:`~krum.orchestration.Campaign`.
+The filename is only a convention: the CLI accepts any Python file defining a
+callable ``campaign()``. A campaign contains phases; each phase contains
+independent experiments.
 Each experiment's ``build`` returns its own
 :class:`~krum.orchestration.Orchestrator` with jobs already enqueued and does
 **not** drain it itself. The optional ``finalize`` runs only after that
@@ -113,10 +115,10 @@ Running locally
 
 .. code-block:: bash
 
-   uv run krum run experiment.py
-   uv run krum run experiment.py --phase theory
-   uv run krum run experiment.py --experiment e1 --force
-   uv run krum run experiment.py --keep-going
+   uv run krum run campaign.py
+   uv run krum run campaign.py --phase theory
+   uv run krum run campaign.py --experiment e1 --force
+   uv run krum run campaign.py --keep-going
 
 ``krum run`` writes a manifest, ``state.json``, ``summary.json`` and
 ``events/*.jsonl`` under ``results/campaigns/<campaign-id>/`` and prints the
@@ -193,9 +195,9 @@ anything:
 
 .. code-block:: bash
 
-   uv run krum plan experiment.py
-   uv run krum plan experiment.py --phase theory --verbose
-   uv run krum plan experiment.py --json
+   uv run krum plan campaign.py
+   uv run krum plan campaign.py --phase theory --verbose
+   uv run krum plan campaign.py --json
 
 ``plan`` reports for every phase/experiment:
 
@@ -259,7 +261,7 @@ Inspect and validate profiles:
 
    uv run krum profiles list
    uv run krum profiles show jean-zay --json
-   uv run krum doctor experiment.py --profile jean-zay
+   uv run krum doctor campaign.py --profile jean-zay
    uv run krum doctor --config ./krum.toml
 
 ``krum doctor`` checks Python/krum/Rich, TTY/TERM/NO_COLOR, configuration and
@@ -353,11 +355,11 @@ submits through the selected backend profile:
 .. code-block:: bash
 
    # Inspect generated scripts without submitting anything
-   uv run krum submit experiment.py --profile jean-zay --phase theory --dry-run
+   uv run krum submit campaign.py --profile jean-zay --phase theory --dry-run
 
    # Submit and attach the monitor; or return immediately with --detach
-   uv run krum submit experiment.py --profile jean-zay
-   uv run krum submit experiment.py --profile jean-zay --detach --campaign-id study-1
+   uv run krum submit campaign.py --profile jean-zay
+   uv run krum submit campaign.py --profile jean-zay --detach --campaign-id study-1
 
    # Observe and control later, from any machine with access to shared storage
    uv run krum watch study-1

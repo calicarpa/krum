@@ -513,8 +513,8 @@ Then run it locally with the shared panel, filters and event log:
 
 .. code-block:: bash
 
-   krum run experiments/experiment.py --phase theory
-   krum run experiments/experiment.py --experiment "e1 exactness" --no-tui
+   krum run experiments/campaign.py --phase theory
+   krum run experiments/campaign.py --experiment "e1 exactness" --no-tui
 
 Each campaign writes ``manifest.json`` and append-only JSONL events under
 ``<root>/<campaign-id>/events``. Those events are the contract used by the
@@ -527,7 +527,7 @@ control from another terminal:
 
 .. code-block:: bash
 
-   krum run experiments/experiment.py --profile jean-zay
+   krum run experiments/campaign.py --profile jean-zay
 
    krum status <campaign-id> --json
    krum pause <campaign-id>
@@ -544,7 +544,7 @@ Observation and planning commands use the persisted campaign events:
 
 .. code-block:: bash
 
-   krum plan experiments/experiment.py --phase theory --verbose
+   krum plan experiments/campaign.py --phase theory --verbose
    krum watch <campaign-id>
    krum logs <campaign-id> --experiment "e1 exactness" --follow
    krum retry <campaign-id>
@@ -561,8 +561,8 @@ first through a profile selecting ``backend = "slurm"``:
 
 .. code-block:: bash
 
-   krum submit experiments/experiment.py --profile jean-zay --dry-run
-   krum submit experiments/experiment.py --profile jean-zay --detach
+   krum submit experiments/campaign.py --profile jean-zay --dry-run
+   krum submit experiments/campaign.py --profile jean-zay --detach
    krum status <campaign-id> --profile jean-zay
    krum pause|resume|cancel <campaign-id> --profile jean-zay
 

@@ -40,7 +40,7 @@ Several axes must stay separate:
 
 ### 1. Campaign definition is declarative Python
 
-A campaign file, for example `experiments/experiment.py`, defines a callable
+A campaign file, for example `experiments/campaign.py`, defines a callable
 `campaign()` returning a `Campaign`:
 
 ```python
@@ -184,7 +184,7 @@ Behavior decisions:
 implemented commands are:
 
 ```bash
-krum run experiments/experiment.py \
+krum run experiments/campaign.py \
   [--phase NAME ...] [--experiment NAME ...] \
   [--force] [--root DIR] [--campaign-id ID] \
   [--profile NAME] [--config PATH] \
@@ -226,12 +226,12 @@ Planned commands use the same event files and are not implemented yet:
 
 - `krum watch <campaign-id>` attaches a read-only TUI to an existing campaign
   by tailing/merging its JSONL events; `q` detaches without stopping jobs;
-- `krum submit experiment.py ... --profile NAME` submits jobs through a remote
+- `krum submit campaign.py ... --profile NAME` submits jobs through a remote
   backend; by default it may attach the same monitor, `--detach` returns the
   campaign id;
 - `krum retry <campaign-id>` re-submits failed/unstarted work; completed jobs
   are reused from each independent orchestrator's cache;
-- `krum submit experiment.py ... --profile NAME` submits jobs through a remote
+- `krum submit campaign.py ... --profile NAME` submits jobs through a remote
   backend; by default it may attach the same monitor, `--detach` returns the
   campaign id.
 
@@ -281,7 +281,7 @@ Precedence from lowest to highest:
 
 1. backend defaults;
 2. selected profile;
-3. `resources` on the `Phase`/`Experiment` in `experiment.py`;
+3. `resources` on the `Phase`/`Experiment` in `campaign.py`;
 4. CLI flags (`--partition`, `--time`, `--account`, ...).
 
 `jean-zay` is only a profile; the Slurm backend itself is generic and does not
