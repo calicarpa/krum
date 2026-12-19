@@ -236,12 +236,15 @@ class ProgressTest(unittest.TestCase):
         self.assertIn("abc", text)
 
     def test_plain_progress_closes_with_a_newline(self) -> None:
-        """Closing leaves the terminal on a fresh line."""
+        """Closing leaves the terminal on a fresh line without a pointless ETA."""
         stream = FakeTTY()
         progress = PlainProgress(1, 1, stream=stream)
         progress.advance(ran=True, duration=1.0)
         progress.close()
-        self.assertTrue(stream.getvalue().endswith("\n"))
+        text = stream.getvalue()
+        self.assertTrue(text.endswith("\n"))
+        summary = text.rsplit("\r\x1b[K", 1)[-1]
+        self.assertNotIn("ETA", summary)
 
     def test_eta_ignores_cached_jobs(self) -> None:
         """A cached job must not drag the estimate down.

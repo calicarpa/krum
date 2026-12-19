@@ -688,10 +688,7 @@ class PlainProgress(_Tracker):
             lines.append(f"  {self._colored('rerun', self.reruns)}")
         lines.append(f"  {self._colored('cached', self.cached)}")
         lines.append(f"  {self._colored('failed', self.failed)}")
-        lines.append(
-            f"  elapsed {_fmt_duration(self.elapsed())} · ETA {_fmt_duration(self.eta())} · "
-            f"{_fmt_per_job(self.seconds_per_job())}"
-        )
+        lines.append(f"  elapsed {_fmt_duration(self.elapsed())} · {_fmt_per_job(self.seconds_per_job())}")
         self._stream.write("\r\x1b[K" + "\n".join(lines) + "\n")
         self._stream.flush()
 
@@ -1538,7 +1535,7 @@ class RichProgress(_Tracker):
         self._console.print(self._error_panel(title="Job failed"))
 
     def _print_summary(self) -> None:
-        """Print the counts, elapsed time, ETA and pace of the whole drain."""
+        """Print the counts, elapsed time and pace of the whole drain."""
         from rich.table import Table
 
         table = Table(
@@ -1552,7 +1549,6 @@ class RichProgress(_Tracker):
         table.add_row("[dim]Cached[/]", f"[dim]{self.cached}[/]")
         table.add_row("[red]Failed[/]", f"[red]{self.failed}[/]")
         table.add_row("Elapsed", _fmt_duration(self.elapsed()))
-        table.add_row("ETA", _fmt_duration(self.eta()))
         table.add_row("Throughput", _fmt_per_job(self.seconds_per_job()))
         self._console.print(table)
 
