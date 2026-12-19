@@ -101,6 +101,10 @@ Slurm jobs stay pending, time out, or fail without events
 Use ``krum status <id> --json``: it merges events with ``squeue`` and falls
 back to ``sacct`` for states such as ``TIMEOUT``, ``OUT_OF_MEMORY``,
 ``NODE_FAIL``. Check ``logs/*.out`` and ``heartbeats/*.json``; a missing/stale
-heartbeat suggests the worker stopped. For persistent phase dependencies, a
+heartbeat suggests the worker stopped, and ``status`` raises a
+``stalled_worker`` alert once it exceeds the profile's ``heartbeat_timeout``
+(default 300 seconds). Attached ``krum submit/retry --auto-retry [N]`` can
+resubmit unfinished work automatically after scheduler timeout/OOM/node
+failure. For persistent phase dependencies, a
 failed earlier phase keeps later jobs from starting; fix/retry the failed
 experiment and resubmit unfinished work with ``krum retry``.

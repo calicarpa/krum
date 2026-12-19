@@ -15,6 +15,7 @@ from krum.orchestration import Campaign, Experiment, Metric, Orchestrator, Phase
 from krum.orchestration.backends import CampaignHandle
 from krum.orchestration.campaign import CampaignEvent, JsonlEventSink
 from krum.orchestration.cli import main
+from krum.orchestration.config import Profile
 from krum.orchestration.profiles import load_config
 from krum.orchestration.progress import RichProgress
 from krum.orchestration.slurm import SlurmBackend
@@ -109,8 +110,7 @@ def _write_definition(root: Path, *, fail_first: bool = False) -> Path:
         "    ])])",
     ]
     if not fail_first:
-        lines[-1] = "    return Campaign('live-progress', [Phase('phase', [Experiment('good', build('good'))])])"
-        lines.pop(-2)
+        lines[-4:] = ["    return Campaign('live-progress', [Phase('phase', [Experiment('good', build('good'))])])"]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 
@@ -303,6 +303,119 @@ class SlurmResilienceTest(unittest.TestCase):
         self.assertIn("p--a", snapshot["heartbeats"])
         self.assertGreater(snapshot["heartbeats"]["p--a"]["age_seconds"], 4)
         self.assertTrue(any(call[0] == "fake-sacct" for call in calls))
+
+    def test_status_alerts_stalled_workers_and_flags_retryable_jobs(self) -> None:
+        """Status raises stalled heartbeat alerts and flags timeout/OOM terminal states."""
+        directory = self.campaigns / "stalled"
+        (directory / "heartbeats").mkdir(parents=True)
+        manifest = {
+            "campaign": "stalled",
+            "title": "stalled",
+            "backend": "slurm",
+            "profile": "slurm",
+            "phases": [],
+            "slurm_jobs": [
+                {"phase": "p", "experiment": "a", "role": "experiment", "job_id": "100"},
+                {"phase": "p", "experiment": "b", "role": "experiment", "job_id": "101"},
+                {"phase": "p", "experiment": "c", "role": "experiment", "job_id": "102"},
+            ],
+        }
+        (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        now = __import__("time").time()
+        (directory / "heartbeats" / "p--a.json").write_text(
+            json.dumps({"updated": now - 600, "pid": 10}), encoding="utf-8"
+        )
+        (directory / "heartbeats" / "p--b.json").write_text(
+            json.dumps({"updated": now - 1, "pid": 11}), encoding="utf-8"
+        )
+        profile = Profile(
+            name="slurm",
+            backend="slurm",
+            options={**self.profile.options, "heartbeat_timeout": 120},
+        )
+
+        def fake_run(arguments: Any) -> SimpleNamespace:
+            args = list(arguments)
+            if args[0] == "fake-squeue":
+                return SimpleNamespace(returncode=0, stdout="100 RUNNING node1 gpu:1\n101 RUNNING node2 gpu:0\n")
+            if args[0] == "fake-sacct":
+                return SimpleNamespace(returncode=0, stdout="102|OUT_OF_MEMORY|0:0\n")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with unittest.mock.patch("krum.orchestration.slurm._run_command", side_effect=fake_run):
+            snapshot = dict(SlurmBackend().status(CampaignHandle("stalled", directory, manifest, profile)))
+        jobs = {job["job_id"]: job for job in snapshot["jobs"]}
+        self.assertTrue(jobs["100"]["stalled"])
+        self.assertGreater(jobs["100"]["heartbeat_age_seconds"], 120)
+        self.assertFalse(jobs["101"]["stalled"])
+        self.assertTrue(jobs["102"]["retryable"])
+        self.assertEqual(snapshot["heartbeat_timeout"], 120.0)
+        self.assertEqual(len(snapshot["alerts"]), 1)
+        self.assertEqual(snapshot["alerts"][0]["kind"], "stalled_worker")
+        self.assertEqual(snapshot["alerts"][0]["experiment"], "a")
+
+    def test_cli_auto_retry_resubmits_slurm_timeout_or_oom(self) -> None:
+        """Attached submit auto-retries unfinished work after a Slurm TIMEOUT/OOM."""
+        definition = _write_definition(self.root)
+        reports = [
+            {
+                "status": "stopped",
+                "experiments": [{"phase": "phase", "experiment": "good", "status": "pending"}],
+            },
+            {
+                "status": "done",
+                "experiments": [{"phase": "phase", "experiment": "good", "status": "done"}],
+            },
+        ]
+        watched: list[Path] = []
+
+        def fake_watch(directory: Path, *, progress: Any = True) -> dict[str, Any]:
+            watched.append(Path(directory))
+            return reports[len(watched) - 1]
+
+        counter = iter(str(100 + index) for index in range(20))
+
+        def fake_run(arguments: Any) -> SimpleNamespace:
+            args = list(arguments)
+            if args[0] == "fake-sbatch":
+                return SimpleNamespace(returncode=0, stdout=next(counter), stderr="")
+            if args[0] == "fake-squeue":
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            if args[0] == "fake-sacct":
+                return SimpleNamespace(returncode=0, stdout="100|TIMEOUT|0:0\n", stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        output = io.StringIO()
+        with (
+            unittest.mock.patch("krum.orchestration.slurm._run_command", side_effect=fake_run),
+            unittest.mock.patch("krum.orchestration.cli.main.watch_campaign", side_effect=fake_watch),
+            contextlib.redirect_stdout(output),
+        ):
+            code = main([
+                "submit",
+                str(definition),
+                "--profile",
+                "slurm",
+                "--config",
+                str(self.config),
+                "--root",
+                str(self.campaigns),
+                "--campaign-id",
+                "orig",
+                "--auto-retry",
+                "1",
+            ])
+        self.assertEqual(code, 0)
+        self.assertIn("auto-retry 1/1: TIMEOUT", output.getvalue())
+        self.assertEqual(len(watched), 2)
+        self.assertNotEqual(watched[0], watched[1])
+        self.assertTrue((watched[0] / "manifest.json").is_file())
+        self.assertTrue((watched[1] / "manifest.json").is_file())
+        retried = json.loads((watched[1] / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            [experiment["name"] for phase in retried["phases"] for experiment in phase["experiments"]],
+            ["good"],
+        )
 
     def test_slurm_retry_resubmits_only_failed_experiments(self) -> None:
         """Krum retry on a Slurm campaign submits only failed/unstarted experiments."""

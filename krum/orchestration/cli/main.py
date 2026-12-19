@@ -7,7 +7,7 @@ import contextlib
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -96,6 +96,15 @@ def _parser() -> argparse.ArgumentParser:
     submit.add_argument("--campaign-id", dest="campaign_id", help="explicit campaign identifier")
     submit.add_argument("--dry-run", action="store_true", help="generate backend jobs/scripts without submitting")
     submit.add_argument("--detach", action="store_true", help="return after submitting without attaching the monitor")
+    submit.add_argument(
+        "--auto-retry",
+        type=int,
+        nargs="?",
+        const=1,
+        default=0,
+        metavar="N",
+        help="while attached, resubmit TIMEOUT/OUT_OF_MEMORY/NODE_FAIL work up to N times",
+    )
     submit.add_argument("--no-tui", action="store_true", help="use the plain progress line when attached")
     submit.add_argument("--summary-json", action="store_true", help="print the final report as JSON when attached")
     submit.add_argument("--bell", action="store_true", help="ring the terminal bell when the attached run finishes")
@@ -132,6 +141,15 @@ def _parser() -> argparse.ArgumentParser:
     retry.add_argument("--bell", action="store_true", help="ring the terminal bell when the retry finishes")
     retry.add_argument("--keep-going", action="store_true", help="continue with later experiments after failures")
     retry.add_argument("--detach", action="store_true", help="return after resubmitting a remote campaign")
+    retry.add_argument(
+        "--auto-retry",
+        type=int,
+        nargs="?",
+        const=1,
+        default=0,
+        metavar="N",
+        help="while attached, resubmit TIMEOUT/OUT_OF_MEMORY/NODE_FAIL work up to N times",
+    )
 
     cache = subcommands.add_parser("cache", help="inspect or prune cached job folders")
     cache_sub = cache.add_subparsers(dest="cache_command", required=True)
@@ -271,6 +289,70 @@ def _restore_no_tui(state: tuple[bool, str | None]) -> None:
         os.environ.pop("KRUM_NO_TUI", None)
 
 
+def _retry_campaign_from_report(campaign: Campaign, report: Mapping[str, Any]) -> Campaign | None:
+    """Select the experiments not marked done in a report, preserving declaration order."""
+    unfinished = {
+        (str(item.get("phase")), str(item.get("experiment")))
+        for item in report.get("experiments") or []
+        if isinstance(item, Mapping) and item.get("status") != "done"
+    }
+    phases: list[Phase] = []
+    for phase in campaign.phases:
+        experiments = [experiment for experiment in phase.experiments if (phase.name, experiment.name) in unfinished]
+        if experiments:
+            phases.append(Phase(phase.name, experiments))
+    return Campaign(campaign.title, phases) if phases else None
+
+
+def _watch_with_slurm_auto_retry(
+    campaign: Campaign,
+    definition: Path,
+    campaign_id: str,
+    directory: Path,
+    *,
+    profile: Profile,
+    profile_name: str,
+    config: Path | None,
+    max_retries: int,
+    progress: bool | Any = True,
+) -> tuple[str, Path, dict[str, Any]]:
+    """Watch a submitted campaign, automatically retrying scheduler timeout/OOM failures."""
+    if max_retries < 0:
+        raise ValueError("--auto-retry must be zero or positive")
+    attempt = 0
+    while True:
+        report = watch_campaign(directory, progress=progress)
+        if report.get("status") in {"done", "failed", "cancelled"} or attempt >= max_retries:
+            return campaign_id, directory, report
+        backend = get_backend(profile.backend)
+        if str(getattr(backend, "name", "")) != "slurm":
+            return campaign_id, directory, report
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+        snapshot = dict(backend.status(CampaignHandle(campaign_id, directory, manifest, profile)))
+        states = sorted({
+            str(job.get("state"))
+            for job in snapshot.get("jobs") or []
+            if job.get("role") == "experiment" and job.get("retryable")
+        })
+        if not states:
+            return campaign_id, directory, report
+        retry_campaign = _retry_campaign_from_report(campaign, report)
+        if retry_campaign is None:
+            return campaign_id, directory, report
+        attempt += 1
+        print(f"auto-retry {attempt}/{max_retries}: {', '.join(states)}")
+        campaign_id, directory, message = submit_campaign(
+            retry_campaign,
+            definition,
+            root=directory.parent,
+            profile_name=profile_name,
+            config=config,
+        )
+        print(message)
+        print(f"campaign: {campaign_id}")
+        print(f"directory: {directory}")
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     campaign = load_campaign(args.definition)
     profile = resolve_profile(args.profile, config=args.config)
@@ -324,6 +406,9 @@ def _cmd_plan(args: argparse.Namespace) -> int:
 
 def _cmd_submit(args: argparse.Namespace) -> int:
     campaign = load_campaign(args.definition)
+    profile = resolve_profile(args.profile, config=args.config)
+    if args.auto_retry and (args.dry_run or args.detach):
+        raise ValueError("--auto-retry requires attached monitoring (drop --dry-run and --detach)")
     env_state = _with_no_tui(args)
     try:
         campaign_id, directory, message = submit_campaign(
@@ -342,7 +427,17 @@ def _cmd_submit(args: argparse.Namespace) -> int:
             print(f"campaign: {campaign_id}")
             print(f"directory: {directory}")
             return 0
-        report = watch_campaign(directory, progress=True)
+        campaign_id, directory, report = _watch_with_slurm_auto_retry(
+            campaign,
+            args.definition,
+            campaign_id,
+            directory,
+            profile=profile,
+            profile_name=profile.name,
+            config=args.config,
+            max_retries=args.auto_retry,
+            progress=True,
+        )
     finally:
         _restore_no_tui(env_state)
     if args.summary_json:
@@ -417,6 +512,8 @@ def _cmd_retry(args: argparse.Namespace) -> int:
                 retry_phases.append(Phase(phase.name, experiments))
         if not retry_phases:
             raise ValueError(f"campaign {handle.campaign_id!r} has no failed experiments to retry")
+        if args.auto_retry and args.detach:
+            raise ValueError("--auto-retry requires attached monitoring (drop --detach)")
         retry_campaign = Campaign(campaign.title, retry_phases)
         env_state = _with_no_tui(args)
         try:
@@ -433,7 +530,17 @@ def _cmd_retry(args: argparse.Namespace) -> int:
             print(f"directory: {directory}")
             if args.detach:
                 return 0
-            report = watch_campaign(directory, progress=not args.no_progress)
+            campaign_id, directory, report = _watch_with_slurm_auto_retry(
+                campaign,
+                definition,
+                campaign_id,
+                directory,
+                profile=handle.profile,
+                profile_name=profile_name,
+                config=args.config,
+                max_retries=args.auto_retry,
+                progress=not args.no_progress,
+            )
         finally:
             _restore_no_tui(env_state)
         if args.summary_json:

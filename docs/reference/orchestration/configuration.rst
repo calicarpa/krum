@@ -38,6 +38,10 @@ Common control:
        ``"uv run --offline --frozen python"`` on shared cluster storage.
    * - ``sbatch`` / ``squeue`` / ``sacct`` / ``scancel`` / ``scontrol``
      - Scheduler command names/paths.
+   * - ``heartbeat_timeout``
+     - Seconds of missing/stale worker heartbeat before ``status`` reports a
+       ``stalled_worker`` alert for a ``RUNNING`` experiment job (default
+       ``300``; ``0`` disables stall alerts).
 
 Slurm resources and setup:
 

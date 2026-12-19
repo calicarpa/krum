@@ -79,11 +79,13 @@ new API: existing simulations that push metrics get live progress for free.
 - Local progress callers without a `metric()` method still work.
 - Subprocess progress file is removed after completion and never promoted as
   job output.
-- Limits: metric progress is line-buffered per push and best effort; a job
-  blocked without pushing metrics is detected via heartbeat/status rather
-  than automatic stall alerts; Slurm retry resubmits whole unfinished
-  experiments (not sub-job shards); finalizer dependency still relies on all
-  submitted experiment jobs reaching a terminal state.
+- Limits: metric progress is line-buffered per push and best effort; Slurm
+  stall diagnostics are alerts driven by heartbeat age (``heartbeat_timeout``)
+  rather than automatic killing/rescheduling; Slurm retry resubmits whole
+  unfinished experiments (not sub-job shards), optionally automatically for
+  attached timeout/OOM/node-failure runs via ``--auto-retry``; finalizer
+  dependency still relies on all submitted experiment jobs reaching a terminal
+  state.
 
 ## Alternatives considered
 
@@ -115,9 +117,8 @@ new API: existing simulations that push metrics get live progress for free.
   progress, keep-going, interactive skip, heartbeat/finalizer, sacct fallback
   and Slurm retry.
 
-Next possible work: attempt-history UI view, heartbeat timeout alerts,
-sub-job sharding/multi-host transport, parallel experiment scheduling and
-event retention policy.
+Next possible work: attempt-history UI view, sub-job sharding/multi-host
+transport, parallel experiment scheduling and event retention policy.
 
 ## Addendum: parallel tournament TUI and worker context
 

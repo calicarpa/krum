@@ -111,6 +111,10 @@ Profile keys
      - Full override for the worker argv (takes precedence over ``python``).
    * - ``sbatch``, ``squeue``, ``sacct``, ``scancel``, ``scontrol``
      - Scheduler command names/paths (default standard names).
+   * - ``heartbeat_timeout``
+     - Seconds of missing/stale worker heartbeat before ``krum status`` emits
+       a ``stalled_worker`` alert for a ``RUNNING`` job (default ``300``;
+       ``0`` disables stall alerts).
 
 Precedence
 ^^^^^^^^^^

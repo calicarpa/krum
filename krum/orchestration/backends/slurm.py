@@ -18,10 +18,18 @@ from . import CampaignControl, CampaignHandle, SubmissionRequest
 
 __all__ = ["SlurmBackend"]
 
+DEFAULT_HEARTBEAT_TIMEOUT = 300.0
+RETRYABLE_TERMINAL_STATES = frozenset({"TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL"})
+
 
 def _run_command(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
     """Run one scheduler command, capturing output for error reporting."""
     return subprocess.run(list(arguments), capture_output=True, text=True, check=False)
+
+
+def _state_word(state: str) -> str:
+    """Return the scheduler state without sacct qualifiers or flags."""
+    return state.strip().split()[0].split("+")[0].upper() if state.strip() else "UNKNOWN"
 
 
 class SlurmBackend:
@@ -333,24 +341,6 @@ class SlurmBackend:
                         sacct_state = parts[1].strip().split()[0] if parts[1].strip() else ""
                         if job_id and sacct_state:
                             scheduler_states[job_id] = sacct_state
-        rendered_jobs = []
-        for job in jobs:
-            job_id = str(job.get("job_id") or "")
-            raw_resources = job.get("resources")
-            resources: Mapping[str, Any] = raw_resources if isinstance(raw_resources, Mapping) else {}
-            details: Mapping[str, Any] = scheduler_details.get(job_id, {})
-            rendered_jobs.append({
-                "phase": job.get("phase"),
-                "experiment": job.get("experiment"),
-                "role": job.get("role"),
-                "job_id": job_id or None,
-                "state": scheduler_states.get(job_id, "UNKNOWN"),
-                "node": details.get("node"),
-                "gres": details.get("gres") or resources.get("gres") or resources.get("gpus"),
-                "resources": dict(resources),
-                "script": job.get("script"),
-                "log": job.get("log"),
-            })
         heartbeats: dict[str, Any] = {}
         heartbeat_dir = handle.directory / "heartbeats"
         if heartbeat_dir.is_dir():
@@ -369,6 +359,53 @@ class SlurmBackend:
                     heartbeats[path.stem] = heartbeat
                 except (OSError, json.JSONDecodeError, TypeError, ValueError):
                     continue
+        rendered_jobs = []
+        raw_timeout = handle.profile.option("heartbeat_timeout")
+        try:
+            heartbeat_timeout = DEFAULT_HEARTBEAT_TIMEOUT if raw_timeout is None else float(raw_timeout)
+        except (TypeError, ValueError):
+            heartbeat_timeout = DEFAULT_HEARTBEAT_TIMEOUT
+        alerts: list[dict[str, Any]] = []
+        for job in jobs:
+            job_id = str(job.get("job_id") or "")
+            raw_resources = job.get("resources")
+            resources: Mapping[str, Any] = raw_resources if isinstance(raw_resources, Mapping) else {}
+            details: Mapping[str, Any] = scheduler_details.get(job_id, {})
+            scheduler_state = scheduler_states.get(job_id, "UNKNOWN")
+            state_word = _state_word(scheduler_state)
+            heartbeat_key = f"{_slugify(str(job.get('phase') or ''))}--{_slugify(str(job.get('experiment') or ''))}"
+            job_heartbeat = heartbeats.get(heartbeat_key) if job.get("role") == "experiment" else None
+            heartbeat_age = job_heartbeat.get("age_seconds") if isinstance(job_heartbeat, Mapping) else None
+            stalled = bool(
+                heartbeat_timeout > 0
+                and state_word == "RUNNING"
+                and isinstance(heartbeat_age, (int, float))
+                and float(heartbeat_age) > heartbeat_timeout
+            )
+            if stalled:
+                alerts.append({
+                    "kind": "stalled_worker",
+                    "phase": job.get("phase"),
+                    "experiment": job.get("experiment"),
+                    "job_id": job_id or None,
+                    "age_seconds": heartbeat_age,
+                    "timeout_seconds": heartbeat_timeout,
+                })
+            rendered_jobs.append({
+                "phase": job.get("phase"),
+                "experiment": job.get("experiment"),
+                "role": job.get("role"),
+                "job_id": job_id or None,
+                "state": scheduler_state,
+                "retryable": state_word in RETRYABLE_TERMINAL_STATES,
+                "stalled": stalled,
+                "heartbeat_age_seconds": heartbeat_age,
+                "node": details.get("node"),
+                "gres": details.get("gres") or resources.get("gres") or resources.get("gpus"),
+                "resources": dict(resources),
+                "script": job.get("script"),
+                "log": job.get("log"),
+            })
         totals = report.get("totals") or {}
         return {
             "campaign": handle.campaign_id,
@@ -378,6 +415,8 @@ class SlurmBackend:
             "status": status,
             "jobs": rendered_jobs,
             "heartbeats": heartbeats,
+            "alerts": alerts,
+            "heartbeat_timeout": heartbeat_timeout,
             "totals": totals,
             "pause_requested": state.get("paused", False),
             "cancel_requested": status == "cancelled",

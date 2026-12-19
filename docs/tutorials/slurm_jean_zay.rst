@@ -185,13 +185,16 @@ renders the same panels/views. No inbound sockets are needed.
 from the queue. Each job reporting includes its scheduler state, node and
 requested GRES/GPU (from ``squeue`` or the experiment resources) plus its
 heartbeat. Heartbeat files record host, Slurm job id, partition and visible
-GPUs when available, in addition to pid and timestamp. Typical states to watch
-for:
+GPUs when available, in addition to pid and timestamp. Each job also reports
+``heartbeat_age_seconds``, ``retryable`` and ``stalled``; the top-level
+``alerts`` list contains ``stalled_worker`` entries when a ``RUNNING`` job's
+heartbeat is older than the profile's ``heartbeat_timeout`` option (default
+300 seconds; set ``0`` to disable). Typical states to watch for:
 
 - ``PENDING`` / ``RUNNING``: normal scheduling;
 - ``COMPLETED``: job finished (check event ``experiment_finished`` status);
 - ``TIMEOUT`` / ``OUT_OF_MEMORY`` / ``NODE_FAIL``: terminal failures visible
-  even when the job died without emitting an event;
+  even when the job died without emitting an event (``retryable: true``);
 - ``stale``/heartbeat age: a worker stopped updating
   ``heartbeats/<phase>--<experiment>.json``; inspect ``logs/<phase>--<exp>.out``.
 
@@ -202,6 +205,9 @@ for:
 
    uv run krum retry study-1 --root ... --detach --campaign-id study-1-retry
 
+   # Attached submit/retry can resubmit TIMEOUT/OOM/NODE_FAIL work automatically
+   uv run krum submit campaign.py --profile jean-zay --auto-retry 1
+
 ``retry`` on a Slurm campaign reloads the definition recorded in the manifest,
 keeps only experiments whose last status is not ``done``, and submits them as
 a new campaign under the same root (a new id unless ``--campaign-id`` is
@@ -209,6 +215,15 @@ passed). Already completed experiments are not resubmitted; their caches stay
 valid. Fixing a code bug changes job keys, which is expected and prevents
 reusing stale/invalid results; retry is most useful for transient
 environmental failures (timeout, OOM, node failure, missing file).
+
+While attached (without ``--detach``), ``submit --auto-retry [N]`` and
+``retry --auto-retry [N]`` (default count 1 when the value is omitted) inspect
+the scheduler terminal states after each monitor ends. If unfinished
+experiments ended in ``TIMEOUT``, ``OUT_OF_MEMORY`` or ``NODE_FAIL``, krum
+resubmits the unfinished subset as a new campaign id and continues watching,
+up to ``N`` times. Completed experiments stay cached; application failures and
+cancelled/stopped campaigns are not auto-retried. Each automatic resubmission
+keeps the same resource request.
 
 6. Jean Zay checklist
 ---------------------

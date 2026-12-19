@@ -67,8 +67,9 @@ Print captured ``log`` events. Flags: ``--root``, ``--profile``, ``--config``,
 Reload the definition from the manifest and rerun unfinished work under a new
 campaign id. Flags: ``--root``, ``--profile``, ``--config``, ``--campaign-id
 NEW_ID``, ``--no-progress``, ``--keep-going``, ``--detach`` (remote),
-``--summary-json``, ``--bell``. For Slurm campaigns only experiments not
-``done`` are resubmitted.
+``--auto-retry [N]`` (while attached for Slurm, resubmit unfinished work after
+``TIMEOUT``/``OUT_OF_MEMORY``/``NODE_FAIL`` up to N times), ``--summary-json``,
+``--bell``. For Slurm campaigns only experiments not ``done`` are resubmitted.
 
 ``krum report CAMPAIGN_ID``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -81,7 +82,9 @@ Render a report from manifest/events/state. Flags: ``--root``, ``--profile``,
 
 Submit a campaign to the profile's backend (currently ``slurm``). Flags:
 ``--phase``, ``--experiment``, ``--root``, ``--campaign-id``,
-``--profile``, ``--config``, ``--dry-run``, ``--detach``, ``--no-tui``,
+``--profile``, ``--config``, ``--dry-run``, ``--detach``, ``--auto-retry [N]``
+(while attached for Slurm, resubmit unfinished work after
+``TIMEOUT``/``OUT_OF_MEMORY``/``NODE_FAIL`` up to N times), ``--no-tui``,
 ``--summary-json``, ``--bell``. Without ``--detach`` it attaches ``watch``;
 ``--dry-run`` writes scripts and returns without ``sbatch``.
 
@@ -90,7 +93,10 @@ Submit a campaign to the profile's backend (currently ``slurm``). Flags:
 
 Control through the campaign backend. Flags: ``--root``, ``--profile``,
 ``--config``. ``cancel`` accepts ``--force``; ``status`` accepts ``--json``.
-Local pause/cancel are cooperative before the next job.
+For Slurm, ``status`` includes per-job ``retryable``/``stalled`` flags,
+``heartbeat_age_seconds`` and top-level ``alerts`` for stale worker
+heartbeats (profile ``heartbeat_timeout``, default 300 seconds). Local
+pause/cancel are cooperative before the next job.
 
 ``krum cache list|clean CAMPAIGN_ID``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

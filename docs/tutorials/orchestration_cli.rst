@@ -388,7 +388,10 @@ orchestrators writing the same JSONL events on shared storage, so ``watch``
 and ``logs`` work unchanged. Each worker writes a heartbeat under
 ``heartbeats/``; ``status`` merges event state with ``squeue`` and falls back
 to ``sacct`` for terminal states such as ``TIMEOUT``, ``OUT_OF_MEMORY`` and
-``NODE_FAIL``.
+``NODE_FAIL``, and reports ``alerts`` for stalled worker heartbeats
+(``heartbeat_timeout`` profile option, default 300 seconds). Attached
+``submit``/``retry`` accept ``--auto-retry [N]`` to resubmit unfinished work
+after scheduler timeout/OOM/node-failure states.
 
 Practical Jean Zay checklist:
 
