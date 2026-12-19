@@ -451,6 +451,7 @@ class _Tracker:
         self._start = perf_counter()
         self._pause_started: float | None = None
         self._paused_total = 0.0
+        self._finished_elapsed: float | None = None
 
     @property
     def _pause_active(self) -> bool:
@@ -617,8 +618,14 @@ class _Tracker:
         """Whether the user asked the drain to stop after the current job."""
         return self._quit
 
+    def finish_clock(self, seconds: float | None = None) -> None:
+        """Freeze elapsed time for a finished campaign, optionally at a known duration."""
+        self._finished_elapsed = max(0.0, self.elapsed() if seconds is None else float(seconds))
+
     def elapsed(self) -> float:
         """Seconds since the display was created, excluding paused time."""
+        if self._finished_elapsed is not None:
+            return self._finished_elapsed
         now = perf_counter()
         paused = self._paused_total
         if self._pause_started is not None:

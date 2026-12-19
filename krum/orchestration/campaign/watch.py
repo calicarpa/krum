@@ -202,8 +202,12 @@ def watch_campaign(
                 elif event.kind == "log":
                     _call_ui(ui, "log", str(data.get("line") or ""))
                 elif event.kind == "campaign_finished":
-                    if hasattr(ui, "_start") and data.get("seconds") is not None:
-                        setattr(ui, "_start", perf_counter() - float(data["seconds"]))  # noqa: B010
+                    seconds = float(data["seconds"]) if data.get("seconds") is not None else None
+                    finish_clock = getattr(ui, "finish_clock", None)
+                    if callable(finish_clock):
+                        finish_clock(seconds)
+                    elif hasattr(ui, "_start") and seconds is not None:
+                        setattr(ui, "_start", perf_counter() - seconds)  # noqa: B010
                     finished = True
                     if interactive:
                         setattr(ui, "_notice", "finished · l logs · p jobs · t timeline · q quit")  # noqa: B010
