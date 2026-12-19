@@ -202,6 +202,8 @@ class ObservationCliTest(unittest.TestCase):
         rendered = stream.getvalue()
         self.assertIn("Campaign cli-obs complete", rendered)
         self.assertIn("seed=1", rendered)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["watch", "logs", "--root", str(self.campaigns), "--no-tui"]), 0)
 
     def test_report_failure_content(self) -> None:
         """A failed report includes the failed experiment and job failure details."""

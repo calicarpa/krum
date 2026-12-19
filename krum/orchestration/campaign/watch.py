@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import time
 from collections.abc import Iterator, Sequence
@@ -86,12 +87,17 @@ def _call_ui(ui: Any, name: str, *args: Any, **kwargs: Any) -> Any:
     method = getattr(ui, name, None)
     if not callable(method):
         return None
-    try:
-        return method(*args, **kwargs)
-    except TypeError:
-        if not kwargs:
-            raise
-        return method(*args)
+    if kwargs:
+        try:
+            parameters = list(inspect.signature(method).parameters.values())
+        except (TypeError, ValueError):
+            parameters = None
+        if parameters is not None and not any(
+            parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters
+        ):
+            accepted = {parameter.name for parameter in parameters}
+            kwargs = {key: value for key, value in kwargs.items() if key in accepted}
+    return method(*args, **kwargs)
 
 
 def _set_attr(obj: Any, name: str, value: Any) -> None:
