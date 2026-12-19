@@ -703,11 +703,8 @@ class StageProgress:
             show(line)
 
     def _captured_line(self, line: str, original: TextIO) -> None:
-        self._emit("log", line=line)
-        show = getattr(self._ui, "log", None)
-        if self.interactive and callable(show):
-            show(line)
-        else:
+        self.log(line)
+        if not self.interactive:
             original.write(line + "\n")
             original.flush()
 

@@ -521,20 +521,11 @@ def _cmd_retry(args: argparse.Namespace) -> int:
         if not failed:
             print("nothing to retry: every experiment is already done")
             return 0
-        retry_phases: list[Phase] = []
-        failed_by_phase: dict[str, set[str]] = {}
-        for phase_name, experiment_name in failed:
-            failed_by_phase.setdefault(phase_name, set()).add(experiment_name)
-        for phase in campaign.phases:
-            names = failed_by_phase.get(phase.name, set())
-            experiments = [experiment for experiment in phase.experiments if experiment.name in names]
-            if experiments:
-                retry_phases.append(Phase(phase.name, experiments))
-        if not retry_phases:
+        retry_campaign = _retry_campaign_from_report(campaign, report)
+        if retry_campaign is None:
             raise ValueError(f"campaign {handle.campaign_id!r} has no failed experiments to retry")
         if args.auto_retry and args.detach:
             raise ValueError("--auto-retry requires attached monitoring (drop --detach)")
-        retry_campaign = Campaign(campaign.title, retry_phases)
         env_state = _with_no_tui(args)
         try:
             campaign_id, directory, message = submit_campaign(

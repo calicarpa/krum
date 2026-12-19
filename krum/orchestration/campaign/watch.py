@@ -89,10 +89,6 @@ def _call_ui(ui: Any, name: str, *args: Any, **kwargs: Any) -> Any:
     return method(*args, **kwargs)
 
 
-def _set_attr(obj: Any, name: str, value: Any) -> None:
-    setattr(obj, name, value)
-
-
 def watch_campaign(
     directory: Path | str,
     *,
@@ -113,9 +109,9 @@ def watch_campaign(
         stream = progress_stream(progress)
         ui = make_progress(total_jobs, total_runs, stream=stream)
     if hasattr(ui, "heading"):
-        _set_attr(ui, "heading", title)
+        setattr(ui, "heading", title)  # noqa: B010
     if hasattr(ui, "summary_title"):
-        _set_attr(ui, "summary_title", f"Campaign {title} complete")
+        setattr(ui, "summary_title", f"Campaign {title} complete")  # noqa: B010
 
     finished = False
     tailer = EventTailer(events_dir)
@@ -129,7 +125,7 @@ def watch_campaign(
                 data = event.data
                 if event.kind == "campaign_started":
                     if hasattr(ui, "_start"):
-                        _set_attr(ui, "_start", perf_counter() - max(0.0, time.time() - event.timestamp))
+                        setattr(ui, "_start", perf_counter() - max(0.0, time.time() - event.timestamp))  # noqa: B010
                 elif event.kind == "job_started":
                     key = str(data.get("key") or "")
                     description = str(data.get("description") or "")
@@ -206,7 +202,7 @@ def watch_campaign(
                     _call_ui(ui, "log", str(data.get("line") or ""))
                 elif event.kind == "campaign_finished":
                     if hasattr(ui, "_start") and data.get("seconds") is not None:
-                        _set_attr(ui, "_start", perf_counter() - float(data["seconds"]))
+                        setattr(ui, "_start", perf_counter() - float(data["seconds"]))  # noqa: B010
                     finished = True
                     break
             if not events:
