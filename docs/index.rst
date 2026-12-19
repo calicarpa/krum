@@ -46,6 +46,14 @@ Reference
    reference/primitives/index
    reference/simulations/index
 
+Help
+----
+
+.. toctree::
+   :maxdepth: 1
+
+   faq
+
 Contributors
 ------------
 
