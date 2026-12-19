@@ -1108,6 +1108,7 @@ def _cmd_cache(args: argparse.Namespace) -> int:
                 )
             )
         else:
+            print(f"{'phase':<16} {'experiment':<24} {'status':<7} {'key':<16} {'size':>10} {'age':>7}  path")
             for entry in entries:
                 print(format_cache_entry(entry))
             total = sum(entry.bytes for entry in entries)

@@ -448,6 +448,8 @@ class CacheCliTest(unittest.TestCase):
         with contextlib.redirect_stdout(text_output):
             self.assertEqual(main(["cache", "list", "c1", "--root", str(self.campaigns)]), 0)
         self.assertIn("phase", text_output.getvalue())
+        self.assertIn("experiment", text_output.getvalue())
+        self.assertIn("status", text_output.getvalue())
         self.assertIn("exp", text_output.getvalue())
         store_a, store_b = self.root / "store-a", self.root / "store-b"
         (store_a / "aaaa").mkdir(parents=True)
