@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ..campaign.report import build_report
+from ..config import Profile
 from . import CampaignControl, CampaignHandle, SubmissionRequest
 
 __all__ = ["SlurmBackend"]
@@ -48,6 +49,18 @@ class SlurmBackend:
     def _option(self, profile: Any, name: str, default: Any = None) -> Any:
         value = profile.option(name)
         return default if value is None else value
+
+    def _experiment_profile(self, profile: Profile, resources: Mapping[str, Any]) -> Profile:
+        """Overlay one experiment's resource request over the campaign profile."""
+        if not resources:
+            return profile
+        options = dict(profile.options)
+        options.update(resources)
+        if "gres" in resources and "gpus" not in resources:
+            options.pop("gpus", None)
+        elif "gpus" in resources and "gres" not in resources:
+            options.pop("gres", None)
+        return Profile(name=profile.name, backend=profile.backend, options=options)
 
     def _sbatch_lines(self, profile: Any, *, job_name: str, log_file: Path, dependency: str | None) -> list[str]:
         options: list[tuple[str, Any]] = [
@@ -162,8 +175,9 @@ class SlurmBackend:
                     "--experiment",
                     experiment.name,
                 ]
+                experiment_profile = self._experiment_profile(request.profile, experiment.resources)
                 script = self._script(
-                    request,
+                    experiment_profile,
                     job_name=f"krum-{name}",
                     log_file=log_file,
                     dependency=dependency,
@@ -175,6 +189,7 @@ class SlurmBackend:
                     "phase": phase.name,
                     "experiment": experiment.name,
                     "role": "experiment",
+                    "resources": dict(experiment.resources),
                     "script": str(script_path),
                     "log": str(log_file),
                     "job_id": None,
@@ -299,9 +314,22 @@ class SlurmBackend:
             status = state.get("status", "submitted")
         ids = [str(job["job_id"]) for job in jobs if job.get("job_id")]
         scheduler_states: dict[str, str] = {}
+        scheduler_details: dict[str, dict[str, Any]] = {}
         if ids:
             squeue = str(self._option(handle.profile, "squeue", "squeue"))
-            result = _run_command([squeue, "-h", "-j", ",".join(ids), "-o", "%i %T"])
+            result = _run_command([squeue, "-h", "-j", ",".join(ids), "-o", "%i %T %N %b"])
+            if result.returncode == 0:
+                for line in result.stdout.splitlines():
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        job_id = parts[0]
+                        scheduler_states[job_id] = parts[1]
+                        details: dict[str, Any] = {}
+                        if len(parts) >= 3 and parts[2] != "N/A":
+                            details["node"] = parts[2]
+                        if len(parts) >= 4 and parts[3] != "N/A":
+                            details["gres"] = " ".join(parts[3:])
+                        scheduler_details[job_id] = details
             if result.returncode == 0:
                 for line in result.stdout.splitlines():
                     parts = line.split()
@@ -323,12 +351,18 @@ class SlurmBackend:
         rendered_jobs = []
         for job in jobs:
             job_id = str(job.get("job_id") or "")
+            raw_resources = job.get("resources")
+            resources: Mapping[str, Any] = raw_resources if isinstance(raw_resources, Mapping) else {}
+            details: Mapping[str, Any] = scheduler_details.get(job_id, {})
             rendered_jobs.append({
                 "phase": job.get("phase"),
                 "experiment": job.get("experiment"),
                 "role": job.get("role"),
                 "job_id": job_id or None,
                 "state": scheduler_states.get(job_id, "UNKNOWN"),
+                "node": details.get("node"),
+                "gres": details.get("gres") or resources.get("gres") or resources.get("gpus"),
+                "resources": dict(resources),
                 "script": job.get("script"),
                 "log": job.get("log"),
             })
@@ -340,10 +374,14 @@ class SlurmBackend:
                 try:
                     payload = json.loads(path.read_text(encoding="utf-8"))
                     updated = float(payload.get("updated", 0.0))
-                    heartbeats[path.stem] = {
+                    heartbeat: dict[str, Any] = {
                         "age_seconds": max(0.0, now - updated) if updated else None,
                         "pid": payload.get("pid"),
                     }
+                    for key in ("phase", "experiment", "host", "partition", "slurm_job_id", "gpus"):
+                        if payload.get(key) is not None:
+                            heartbeat[key] = payload[key]
+                    heartbeats[path.stem] = heartbeat
                 except (OSError, json.JSONDecodeError, TypeError, ValueError):
                     continue
         totals = report.get("totals") or {}

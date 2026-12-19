@@ -132,7 +132,11 @@ class SlurmBackendTest(unittest.TestCase):
             if args[0] == "fake-sbatch":
                 return SimpleNamespace(returncode=0, stdout=next(counter), stderr="")
             if args[0] == "fake-squeue":
-                return SimpleNamespace(returncode=0, stdout="100 RUNNING\n101 PENDING\n", stderr="")
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout="100 RUNNING node-1 gpu:1\n101 PENDING\n",
+                    stderr="",
+                )
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         with unittest.mock.patch("krum.orchestration.slurm._run_command", side_effect=fake_run):
@@ -158,6 +162,10 @@ class SlurmBackendTest(unittest.TestCase):
             snapshot = dict(backend.status(handle))
             self.assertEqual(snapshot["status"], "submitted")
             self.assertEqual({job["job_id"]: job["state"] for job in snapshot["jobs"]}["100"], "RUNNING")
+            first_job = next(job for job in snapshot["jobs"] if job["job_id"] == "100")
+            self.assertEqual(first_job["node"], "node-1")
+            self.assertEqual(first_job["gres"], "gpu:1")
+            self.assertIsNone(next(job for job in snapshot["jobs"] if job["job_id"] == "101")["node"])
             self.assertIn("suspended 4", backend.pause(handle))
             self.assertIn("resumed 4", backend.resume(handle))
             self.assertEqual(dict(backend.status(handle))["status"], "running")
@@ -172,6 +180,68 @@ class SlurmBackendTest(unittest.TestCase):
         self.assertIn(["fake-scontrol", "suspend", "100", "101", "102", "103"], calls)
         self.assertIn(["fake-scontrol", "resume", "100", "101", "102", "103"], calls)
         self.assertTrue(any(call[0] == "fake-squeue" for call in calls))
+
+    def test_per_experiment_resources_override_profile_options(self) -> None:
+        """Mixed CPU/GPU campaigns apply each experiment's resource request to its script."""
+        definition = self.root / "mixed.py"
+        definition.write_text(
+            "\n".join([
+                "from pathlib import Path",
+                "from krum.orchestration import Campaign, Experiment, Metric, Orchestrator, Phase",
+                "def job(seed: int) -> None:",
+                "    Metric('loss', dtype=float).push(0, float(seed))",
+                "def build() -> Orchestrator:",
+                "    orch = Orchestrator(Path(__file__).with_name('mixed-store'), progress=False)",
+                "    orch.run(job, seed=1)",
+                "    return orch",
+                "def campaign() -> Campaign:",
+                "    return Campaign('mixed', [Phase('main', [",
+                "        Experiment('theory', build, resources={'partition': 'cpu_p1', 'cpus_per_task': 2}),",
+                "        Experiment('applied', build, resources={",
+                "            'partition': 'gpu_p1', 'gres': 'gpu:1', 'qos': 'qos_gpu',",
+                "            'time': '02:00:00', 'sbatch_options': ['--exclusive'],",
+                "        }),",
+                "    ])])",
+            ])
+            + "\n",
+            encoding="utf-8",
+        )
+        from krum.orchestration.loader import load_campaign
+
+        campaign = load_campaign(definition)
+        with unittest.mock.patch("krum.orchestration.slurm._run_command"):
+            _, directory, _ = submit_campaign(
+                campaign,
+                definition,
+                profile_name="test-slurm",
+                config=self.config,
+                root=self.campaigns,
+                campaign_id="mixed",
+                dry_run=True,
+            )
+        theory = (directory / "slurm" / "main--theory.sh").read_text(encoding="utf-8")
+        self.assertIn("#SBATCH --partition=cpu_p1", theory)
+        self.assertIn("#SBATCH --cpus-per-task=2", theory)
+        self.assertNotIn("--gres", theory)
+        self.assertNotIn("--qos", theory)
+        applied = (directory / "slurm" / "main--applied.sh").read_text(encoding="utf-8")
+        self.assertIn("#SBATCH --partition=gpu_p1", applied)
+        self.assertIn("#SBATCH --gres=gpu:1", applied)
+        self.assertIn("#SBATCH --qos=qos_gpu", applied)
+        self.assertIn("#SBATCH --time=02:00:00", applied)
+        self.assertIn("#SBATCH --exclusive", applied)
+        self.assertIn("#SBATCH --account=test_project", applied)
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+        jobs = {job["experiment"]: job for job in manifest["slurm_jobs"] if job["role"] == "experiment"}
+        self.assertEqual(jobs["theory"]["resources"], {"partition": "cpu_p1", "cpus_per_task": 2})
+        self.assertEqual(jobs["applied"]["resources"]["gres"], "gpu:1")
+        with unittest.mock.patch(
+            "krum.orchestration.slurm._run_command",
+            return_value=SimpleNamespace(returncode=0, stdout="", stderr=""),
+        ):
+            snapshot = SlurmBackend().status(CampaignHandle("mixed", directory, manifest, self.profile))
+        snapshot_jobs = {job["experiment"]: job for job in snapshot["jobs"] if job["role"] == "experiment"}
+        self.assertEqual(snapshot_jobs["applied"]["gres"], "gpu:1")
 
     def test_worker_runs_experiment_and_finalizer_closes_campaign(self) -> None:
         """Worker writes experiment events; finalizer marks the campaign done."""
