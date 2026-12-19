@@ -52,6 +52,7 @@ Shortcuts
    * - ``space``
      - Pause/resume before the next job (cooperative; current job finishes).
        For local campaigns this uses the same control files as ``krum pause``.
+       Paused time is excluded from elapsed, ETA and seconds-per-job.
    * - ``o``
      - Open the failing job folder, selected job folder, or campaign folder.
    * - ``c``

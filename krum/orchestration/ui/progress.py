@@ -449,6 +449,18 @@ class _Tracker:
         self.last_metric: tuple[str, Any, Any] | None = None
         self._quit = False
         self._start = perf_counter()
+        self._pause_started: float | None = None
+        self._paused_total = 0.0
+
+    def set_paused(self, paused: bool) -> None:
+        """Freeze or resume elapsed-time accounting while the campaign is paused."""
+        now = perf_counter()
+        if paused:
+            if self._pause_started is None:
+                self._pause_started = now
+        elif self._pause_started is not None:
+            self._paused_total += max(0.0, now - self._pause_started)
+            self._pause_started = None
 
     def _find_job(self, key: str) -> _JobEntry | None:
         return next((job for job in reversed(self.jobs) if job.key == key), None)
@@ -601,8 +613,12 @@ class _Tracker:
         return self._quit
 
     def elapsed(self) -> float:
-        """Seconds since the display was created."""
-        return perf_counter() - self._start
+        """Seconds since the display was created, excluding paused time."""
+        now = perf_counter()
+        paused = self._paused_total
+        if self._pause_started is not None:
+            paused += max(0.0, now - self._pause_started)
+        return max(0.0, now - self._start - paused)
 
     def eta(self) -> float | None:
         """Estimated seconds until the last run completes."""
@@ -822,9 +838,13 @@ class RichProgress(_Tracker):
         """Cooperative pause hook for a standalone interactive drain."""
         if not self._manual_paused:
             return
+        self.set_paused(True)
         self._refresh()
-        while self._manual_paused and not self._quit:
-            time.sleep(0.1)
+        try:
+            while self._manual_paused and not self._quit:
+                time.sleep(0.1)
+        finally:
+            self.set_paused(False)
         self._refresh()
 
     def _open_path(self, path: Path) -> None:
@@ -1004,12 +1024,15 @@ class RichProgress(_Tracker):
             if self._control is not None:
                 if self._control.pause_requested():
                     self._control.request_resume()
+                    self.set_paused(False)
                     self._notice = "resume requested"
                 else:
                     self._control.request_pause()
+                    self.set_paused(True)
                     self._notice = "pausing before next job"
             else:
                 self._manual_paused = not self._manual_paused
+                self.set_paused(self._manual_paused)
                 self._notice = "paused" if self._manual_paused else "resumed"
         elif key == "o":
             failure = self.failure

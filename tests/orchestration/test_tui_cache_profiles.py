@@ -291,6 +291,32 @@ class TuiControlsTest(unittest.TestCase):
             self.assertIn("done", rendered())
             progress.close()
 
+    def test_pause_freezes_elapsed_and_seconds_per_job(self) -> None:
+        """Paused time is excluded from elapsed and seconds-per-job timers."""
+        clock = [100.0]
+        with (
+            unittest.mock.patch.dict(
+                os.environ,
+                {"CI": "", "KRUM_NO_TUI": "", "KRUM_TUI": "", "TERM": "xterm-256color", "TTY_COMPATIBLE": "1"},
+            ),
+            unittest.mock.patch("krum.orchestration.ui.progress.perf_counter", side_effect=lambda: clock[0]),
+        ):
+            progress = RichProgress(1, 1, stream=FakeTTY())
+            progress.mark_running("k1", "seed=1")
+            clock[0] = 110.0
+            progress.advance(ran=True, duration=10.0, description="seed=1", key="k1")
+            self.assertAlmostEqual(progress.elapsed(), 10.0)
+            self.assertAlmostEqual(progress.seconds_per_job(), 10.0)
+            progress._on_key(" ")
+            clock[0] = 150.0
+            self.assertAlmostEqual(progress.elapsed(), 10.0)
+            self.assertAlmostEqual(progress.seconds_per_job(), 10.0)
+            progress._on_key(" ")
+            clock[0] = 160.0
+            self.assertAlmostEqual(progress.elapsed(), 20.0)
+            self.assertAlmostEqual(progress.seconds_per_job(), 20.0)
+            progress.close()
+
     def test_plain_progress_honours_no_color(self) -> None:
         """The plain fallback emits no ANSI colors under NO_COLOR."""
         with unittest.mock.patch.dict(os.environ, {"NO_COLOR": "1", "TERM": "xterm-256color"}):

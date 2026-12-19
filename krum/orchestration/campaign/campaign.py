@@ -684,13 +684,20 @@ class StageProgress:
             return
         self._control.update(status="paused", paused=True)
         self._emit("campaign_paused", campaign=self._campaign)
+        set_paused = getattr(self._ui, "set_paused", None)
+        if callable(set_paused):
+            set_paused(True)
         show = getattr(self._ui, "log", None)
         if self.interactive and callable(show):
             show(f"paused · run `krum resume {self._campaign}` to continue")
-        while self._control.pause_requested() and not self._control.cancel_requested():
-            if _ui_quit_requested(self._ui):
-                break
-            time.sleep(0.1)
+        try:
+            while self._control.pause_requested() and not self._control.cancel_requested():
+                if _ui_quit_requested(self._ui):
+                    break
+                time.sleep(0.1)
+        finally:
+            if callable(set_paused):
+                set_paused(False)
         self._control.update(status="running", paused=False)
         self._emit("campaign_resumed", campaign=self._campaign, cancelled=self._control.cancel_requested())
         self._sync_state()
