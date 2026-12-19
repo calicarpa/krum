@@ -1,9 +1,10 @@
 """Single demo campaign for trying the krum CLI, TUI, retry and copy flows.
 
-Runs take about 10 seconds each. The first job crashes after 5 seconds; retry
-it with ``r`` (or ``s``/``q`` for skip and shell ``krum retry``) and the
-retry runs the full 10 seconds and succeeds. Logs and live metric updates are
-printed throughout.
+Runs in the first experiment take about 10 seconds each. The first job crashes
+after 5 seconds; retry it with ``r`` (or ``s``/``q`` for skip and shell
+``krum retry``) and the retry runs 10 seconds and succeeds. The second
+experiment's two jobs are quick 2-second fillers to end the demo cleanly.
+Logs and live metric updates are printed throughout.
 
 Run from the repository root in an interactive terminal:
 
@@ -31,6 +32,7 @@ STATE = ROOT / ".demo-state"
 FAILED_ONCE = STATE / "failed-once"
 JOB_SECONDS = 10.0
 FAILURE_DELAY = 5.0
+E2_SECONDS = 2.0
 
 
 def work(seed: int, seconds: float = JOB_SECONDS) -> None:
@@ -68,7 +70,7 @@ def build_e2() -> Orchestrator:
     """Independent orchestrator for the normal demo experiment."""
     orch = Orchestrator(ROOT / "stores" / "e2")
     for seed in (1, 2):
-        orch.run(work, seed=seed)
+        orch.run(work, seed=seed, seconds=E2_SECONDS)
     return orch
 
 
@@ -97,9 +99,9 @@ def campaign() -> Campaign:
                     Experiment(
                         "e2",
                         build=build_e2,
-                        description="two slow seeds without failure",
+                        description="two quick seeds without failure",
                         tags=("demo",),
-                        expected_seconds=JOB_SECONDS,
+                        expected_seconds=E2_SECONDS,
                     ),
                 ],
             )

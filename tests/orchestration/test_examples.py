@@ -39,7 +39,7 @@ class ExampleTest(unittest.TestCase):
         self.assertEqual(plan.runs, 5)
         self.assertEqual([item.experiment for item in plan.experiments], ["e1", "e2"])
         self.assertEqual(plan.experiments[0].estimated_seconds, 30.0)
-        self.assertEqual(plan.experiments[1].estimated_seconds, 20.0)
+        self.assertEqual(plan.experiments[1].estimated_seconds, 4.0)
 
     def test_campaign_multi_phase_has_two_phases(self) -> None:
         """Multi-phase example groups theory and applied experiments."""

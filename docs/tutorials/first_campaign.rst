@@ -143,9 +143,9 @@ failure. Its root `krum.toml` defines a default local profile pointing at
    uv run krum cache list <campaign-id>
 
 The first job crashes once after about 5 seconds; retrying it runs for the
-full 10 seconds and succeeds. The remaining jobs each take 10 seconds, so the
-whole demo lasts about 55 seconds including the failed attempt. While the failure
-panel waits:
+full 10 seconds and succeeds. The next two jobs of `e1` also take 10 seconds
+each, while the two `e2` jobs are quick 2-second fillers. The whole demo lasts
+about 39 seconds including the failed attempt. While the failure panel waits:
 
 - ``c`` cycles copy formats: Markdown → agent prompt → JSON;
 - ``r`` retries the failed job in place;
