@@ -87,6 +87,7 @@ from .core.orchestrator import (
     PendingRun,
     RunFailed,
     RunSummary,
+    owned_for,
 )
 from .core.storage import JobFolder, JobStore, bind_job, current_job
 from .core.tracing import DependencyTracker, TracingUnavailable
@@ -152,5 +153,5 @@ __all__ = [
     "register_backend",
     "resolve_profile",
     "static_key",
-    "watch_campaign",
+    "watch_campaign", "owned_for",
 ]
