@@ -239,14 +239,31 @@ class SlurmLot4Test(unittest.TestCase):
                 campaign_id="hb",
                 dry_run=True,
             )
-        self.assertEqual(run_worker(directory, _write_worker_definition(self.root), "phase", "good"), 0)
+        with unittest.mock.patch.dict(
+            os.environ,
+            {
+                "SLURMD_NODENAME": "node7",
+                "SLURM_JOB_ID": "4242",
+                "SLURM_JOB_PARTITION": "gpu_p1",
+                "CUDA_VISIBLE_DEVICES": "0,1",
+            },
+        ):
+            self.assertEqual(run_worker(directory, _write_worker_definition(self.root), "phase", "good"), 0)
         heartbeat = directory / "heartbeats" / "phase--good.json"
         self.assertTrue(heartbeat.is_file())
         payload = json.loads(heartbeat.read_text(encoding="utf-8"))
         self.assertEqual(payload["phase"], "phase")
         self.assertEqual(payload["experiment"], "good")
+        self.assertEqual(payload["host"], "node7")
+        self.assertEqual(payload["slurm_job_id"], "4242")
+        self.assertEqual(payload["partition"], "gpu_p1")
+        self.assertEqual(payload["gpus"], "0,1")
         self.assertIn("updated", payload)
         self.assertTrue((directory / "events" / "phase--good.jsonl").is_file())
+        started = next(event for event in read_events(directory / "events") if event.kind == "job_started")
+        self.assertEqual(started.data["host"], "node7")
+        self.assertEqual(started.data["slurm_job_id"], "4242")
+        self.assertEqual(started.data["gpus"], "0,1")
 
     def test_sacct_fallback_and_heartbeat_age(self) -> None:
         """Status uses sacct for missing squeue ids and reports heartbeat age."""

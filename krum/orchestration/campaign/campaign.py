@@ -298,6 +298,7 @@ class StageProgress:
         base_counts: Mapping[str, int] | None = None,
         index: int = 0,
         total_stages: int = 1,
+        event_context: Mapping[str, Any] | None = None,
     ) -> None:
         """Bind the stage adapter to the shared UI and its event sink."""
         self._ui = ui
@@ -316,6 +317,7 @@ class StageProgress:
         self._active_key: str | None = None
         self._pending_cached: tuple[str, str] | None = None
         self._last_description = ""
+        self._event_context = dict(event_context or {})
         self._attempts: dict[str, int] = {}
         self.skip_requested = False
         set_context = getattr(ui, "set_context", None)
@@ -353,6 +355,9 @@ class StageProgress:
         self._control.update(**{key: value for key, value in payload.items() if value is not None})
 
     def _emit(self, kind: str, **data: Any) -> None:
+        payload = dict(data)
+        for key, value in self._event_context.items():
+            payload.setdefault(key, value)
         self._sink.emit(
             CampaignEvent(
                 kind=kind,
@@ -360,7 +365,7 @@ class StageProgress:
                 timestamp=time.time(),
                 phase=self._phase,
                 experiment=self._experiment,
-                data=_json_safe(data),
+                data=_json_safe(payload),
             )
         )
 
@@ -468,6 +473,10 @@ class StageProgress:
             value=_json_safe(value),
             attempt=self._attempts.get(self._active_key or "", 1),
         )
+        forward_job = getattr(self._ui, "job_metric", None)
+        if callable(forward_job):
+            forward_job(self._active_key or "", str(name), step, value)
+            return
         forward = getattr(self._ui, "metric", None)
         if callable(forward):
             forward(str(name), step, value)

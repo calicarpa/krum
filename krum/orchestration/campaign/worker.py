@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import socket
 import threading
 import time
 from collections.abc import Sequence
@@ -65,6 +66,16 @@ def run_worker(campaign_dir: Path | str, definition: Path | str, phase: str, exp
     campaign_id = root.name
     _emit(sink, campaign_id, "experiment_started", phase, experiment, total_jobs=total, total_runs=runs)
     heartbeat_path = root / "heartbeats" / f"{_slug(phase)}--{_slug(experiment)}.json"
+    env = os.environ
+    context: dict[str, Any] = {"host": env.get("SLURMD_NODENAME") or socket.gethostname()}
+    for event_key, env_key in (
+        ("slurm_job_id", "SLURM_JOB_ID"),
+        ("partition", "SLURM_JOB_PARTITION"),
+        ("gpus", "CUDA_VISIBLE_DEVICES"),
+    ):
+        value = env.get(env_key)
+        if value:
+            context[event_key] = value
     stop_heartbeat = threading.Event()
 
     def heartbeat() -> None:
@@ -79,6 +90,7 @@ def run_worker(campaign_dir: Path | str, definition: Path | str, phase: str, exp
                         "experiment": experiment,
                         "pid": os.getpid(),
                         "updated": time.time(),
+                        **context,
                     })
                     + "\n",
                     encoding="utf-8",
@@ -92,7 +104,9 @@ def run_worker(campaign_dir: Path | str, definition: Path | str, phase: str, exp
     heartbeat_thread.start()
     started = perf_counter()
     ui = NullProgress()
-    stage = StageProgress(ui, sink, campaign_id, phase, experiment, total, runs, None, None, 0, 1)
+    stage = StageProgress(
+        ui, sink, campaign_id, phase, experiment, total, runs, None, None, 0, 1, event_context=context
+    )
     try:
         try:
             summary = orchestrator.drain(progress=stage)
