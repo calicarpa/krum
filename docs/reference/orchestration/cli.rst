@@ -55,6 +55,8 @@ Attach/replay a campaign from ``events/``. Flags: ``--root DIR``,
 ``--logs`` switches to plain job-log output and accepts ``--phase``,
 ``--experiment`` (repeatable), ``--follow``/``-f`` and ``--no-prefix``.
 Read-only: ``q`` detaches; it never changes control files or submits jobs.
+On an interactive terminal, replaying a finished campaign keeps the TUI open
+for log/job/timeline browsing until ``q``.
 
 ``krum logs CAMPAIGN_ID``
 ^^^^^^^^^^^^^^^^^^^^^^^^^

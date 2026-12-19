@@ -101,7 +101,9 @@ It is strictly read-only:
 
 - it never writes control files, state, submits or cancels jobs;
 - ``q`` only detaches;
-- replaying a completed campaign shows final counts/summary;
+- replaying a completed campaign shows final counts/summary; in an interactive
+  terminal it stays open so logs (``l``, ``/``, ``y``), jobs (``p``) and
+  timeline (``t``) remain browsable until ``q``;
 - ``job_progress`` events update the metric of their own job key, including
   when several Slurm experiments emit interleaved events.
 

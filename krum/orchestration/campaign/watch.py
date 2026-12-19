@@ -115,8 +115,9 @@ def watch_campaign(
 
     finished = False
     tailer = EventTailer(events_dir)
+    interactive = bool(getattr(ui, "interactive", False))
     try:
-        while not finished:
+        while True:
             quit_requested = getattr(ui, "quit_requested", None)
             if callable(quit_requested) and quit_requested():
                 break
@@ -204,7 +205,13 @@ def watch_campaign(
                     if hasattr(ui, "_start") and data.get("seconds") is not None:
                         setattr(ui, "_start", perf_counter() - float(data["seconds"]))  # noqa: B010
                     finished = True
+                    if interactive:
+                        setattr(ui, "_notice", "finished · l logs · p jobs · t timeline · q quit")  # noqa: B010
+            if finished:
+                if not interactive:
                     break
+                time.sleep(poll_interval)
+                continue
             if not events:
                 time.sleep(poll_interval)
     finally:

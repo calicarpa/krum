@@ -291,8 +291,10 @@ Every campaign persists append-only JSONL events (one file per experiment plus
    uv run krum report <campaign-id>
    uv run krum report <campaign-id> --format md|json|html --output report.html
 
-``watch`` is read-only: ``q`` detaches without stopping the campaign, and a
-completed campaign can be replayed. ``campaign list`` finds campaign ids and
+``watch`` is read-only: ``q`` detaches without stopping the campaign. In an
+interactive terminal a completed campaign stays open after replay so you can
+browse logs, jobs and timelines until ``q``; non-interactive output replays
+and exits. ``campaign list`` finds campaign ids and
 their status under a root. ``watch --logs`` (and its alias ``krum logs``)
 filters by phase/experiment and can follow until ``campaign_finished``.
 ``report`` builds a Markdown, JSON or self-contained HTML summary from the

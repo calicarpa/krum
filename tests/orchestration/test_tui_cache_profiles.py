@@ -10,6 +10,7 @@ import time
 import unittest
 import unittest.mock
 from pathlib import Path
+from typing import Any
 
 from krum import __version__
 from krum.orchestration import Campaign, Experiment, Metric, Orchestrator, Phase
@@ -292,6 +293,69 @@ class TuiControlsTest(unittest.TestCase):
             progress.advance(ran=True, duration=0.1, description="seed=1", key="k1")
             self.assertIn("done", rendered())
             progress.close()
+
+    def test_watch_keeps_interactive_panel_open_after_finish(self) -> None:
+        """An interactive watch stays open on a finished campaign until q, with logs browsable."""
+        from krum.orchestration.watch import watch_campaign
+
+        directory = Path(tempfile.mkdtemp(prefix="krum-watch-finished-"))
+        events = directory / "events"
+        events.mkdir(parents=True)
+        (directory / "manifest.json").write_text(
+            json.dumps({
+                "campaign": "finished",
+                "title": "finished",
+                "backend": "local",
+                "profile": "local",
+                "phases": [{"name": "p", "experiments": [{"name": "e", "jobs": 1, "runs": 1}]}],
+            }),
+            encoding="utf-8",
+        )
+        records = [
+            ("campaign_started", 1.0, None, {"total_jobs": 1, "total_runs": 1}),
+            ("job_started", 1.1, "p", {"key": "k1", "description": "seed=1"}),
+            ("log", 1.2, "p", {"line": "hello finished watch"}),
+            ("job_done", 1.5, "p", {"key": "k1", "description": "seed=1", "seconds": 0.4}),
+            ("campaign_finished", 1.6, None, {"status": "done", "seconds": 0.6}),
+        ]
+        (events / "campaign.jsonl").write_text(
+            "\n".join(
+                json.dumps({
+                    "kind": kind,
+                    "campaign": "finished",
+                    "timestamp": stamp,
+                    "phase": phase,
+                    "data": data,
+                })
+                for kind, stamp, phase, data in records
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        with unittest.mock.patch.dict(
+            os.environ, {"CI": "", "KRUM_NO_TUI": "", "KRUM_TUI": "", "TERM": "xterm-256color", "TTY_COMPATIBLE": "1"}
+        ):
+            progress = RichProgress(1, 1, stream=FakeTTY())
+            holder: dict[str, Any] = {}
+            thread = threading.Thread(
+                target=lambda: holder.setdefault(
+                    "report", watch_campaign(directory, progress=progress, poll_interval=0.01)
+                ),
+                daemon=True,
+            )
+            thread.start()
+            deadline = time.time() + 2.0
+            while (len(progress.jobs) < 1 or progress._state() != "done") and time.time() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(thread.is_alive())
+            self.assertEqual(progress._state(), "done")
+            progress._on_key("l")
+            self.assertEqual(progress._view, "logs")
+            self.assertIn("hello finished watch", progress._filtered_logs())
+            progress._on_key("q")
+            thread.join(timeout=2.0)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(holder["report"]["status"], "done")
 
     def test_pause_freezes_timers_only_when_pause_hook_runs(self) -> None:
         """Requesting pause keeps timers running until the current job's pause hook starts."""

@@ -453,7 +453,9 @@ def _parser() -> argparse.ArgumentParser:
         description=(
             "Attach to a running campaign or replay a completed one from its JSONL\n"
             "event stream. The watch is read-only: q detaches and never changes\n"
-            "control files or submits jobs. Use --logs for plain log output."
+            "control files or submits jobs. Use --logs for plain log output. In an\n"
+            "interactive terminal a finished campaign stays open for browsing logs,\n"
+            "jobs and timelines until q."
         ),
         examples=(
             "krum watch study-1 --root results/campaigns",
