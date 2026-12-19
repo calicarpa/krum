@@ -297,6 +297,12 @@ class _JobEntry:
     started_at: float = 0.0
     finished_at: float | None = None
     events: list[tuple[str, float]] = field(default_factory=list)
+    last_metric: tuple[str, Any, Any] | None = None
+    phase: str | None = None
+    experiment: str | None = None
+    host: str | None = None
+    slurm_job_id: str | None = None
+    gpus: str | None = None
 
 
 class _KeyReader:
@@ -420,25 +426,68 @@ class _Tracker:
         self._quit = False
         self._start = perf_counter()
 
-    def metric(self, name: str, step: Any, value: Any) -> None:
-        """Record the latest metric pushed by the running job and refresh."""
-        self.last_metric = (str(name), step, value)
+    def _find_job(self, key: str) -> _JobEntry | None:
+        return next((job for job in reversed(self.jobs) if job.key == key), None)
+
+    def running_jobs(self) -> list[_JobEntry]:
+        """All jobs currently marked running, oldest first."""
+        return [job for job in self.jobs if job.status == "running"]
+
+    def metric(self, name: str, step: Any, value: Any, *, key: str | None = None) -> None:
+        """Record the latest metric pushed by a job and refresh."""
+        metric = (str(name), step, value)
+        entry = self._find_job(key) if key is not None else self.current
+        if entry is not None:
+            entry.last_metric = metric
+        self.last_metric = metric
         self.render("")
+
+    def job_metric(self, key: str, name: str, step: Any, value: Any) -> None:
+        """Record a metric for a specific job key."""
+        self.metric(name, step, value, key=key)
 
     def describe(self, description: str = "") -> None:
         """Refresh the display with a job about to run."""
         self.render(description)
 
-    def mark_running(self, key: str, description: str, path: Path | None = None) -> None:
+    def mark_running(
+        self,
+        key: str,
+        description: str,
+        path: Path | None = None,
+        *,
+        phase: str | None = None,
+        experiment: str | None = None,
+        host: str | None = None,
+        slurm_job_id: str | None = None,
+        gpus: str | None = None,
+    ) -> None:
         """Record a job as about to start."""
-        entry = _JobEntry(key=key, description=description, path=path, started_at=self.elapsed())
+        entry = _JobEntry(
+            key=key,
+            description=description,
+            path=path,
+            started_at=self.elapsed(),
+            phase=phase,
+            experiment=experiment,
+            host=host,
+            slurm_job_id=slurm_job_id,
+            gpus=gpus,
+        )
         entry.events.append(("started", entry.started_at))
         self.jobs.append(entry)
         self.current = entry
         self.last_metric = None
         self.render(description)
 
-    def mark_cached(self, key: str, description: str) -> None:
+    def mark_cached(
+        self,
+        key: str,
+        description: str,
+        *,
+        phase: str | None = None,
+        experiment: str | None = None,
+    ) -> None:
         """Record a job that is reused from the cache."""
         now = self.elapsed()
         entry = _JobEntry(
@@ -449,17 +498,28 @@ class _Tracker:
             started_at=now,
             finished_at=now,
             events=[("cache hit", now)],
+            phase=phase,
+            experiment=experiment,
         )
         self.jobs.append(entry)
         self.current = entry
 
-    def advance(self, *, ran: bool, rerun: bool = False, duration: float = 0.0, description: str = "") -> None:
+    def advance(
+        self,
+        *,
+        ran: bool,
+        rerun: bool = False,
+        duration: float = 0.0,
+        description: str = "",
+        key: str | None = None,
+    ) -> None:
         """Record one completed job and refresh the display."""
-        if self.current is not None and self.current.status == "running":
-            self.current.status = "done"
-            self.current.seconds = duration
-            self.current.finished_at = self.elapsed()
-            self.current.events.append(("done", self.current.finished_at))
+        target = self._find_job(key) if key is not None else self.current
+        if target is not None and target.status == "running":
+            target.status = "done"
+            target.seconds = duration
+            target.finished_at = self.elapsed()
+            target.events.append(("done", target.finished_at))
         self.completed += 1
         if ran:
             self.runs_done += 1
@@ -473,10 +533,12 @@ class _Tracker:
         self.failed += 1
         self.failure = failure
         now = self.elapsed()
-        entry = next((job for job in reversed(self.jobs) if job.key == failure.key), None)
+        entry = self._find_job(failure.key)
         if entry is None:
             entry = _JobEntry(key=failure.key, description=describe_params(failure.params), started_at=now)
             self.jobs.append(entry)
+        if entry.status != "running" and entry.finished_at is None:
+            entry.started_at = now
         entry.status = "failed"
         entry.seconds = now - entry.started_at
         entry.finished_at = now
@@ -493,7 +555,7 @@ class _Tracker:
             if self.failed > 0:
                 self.failed -= 1
         now = self.elapsed()
-        entry = next((job for job in reversed(self.jobs) if job.key == key), None)
+        entry = self._find_job(key)
         if entry is None:
             entry = _JobEntry(key=key, description="", started_at=now)
             self.jobs.append(entry)
@@ -563,6 +625,9 @@ class _Tracker:
         """The running job, or the most recently seen one."""
         if self.current is not None and self.current.status == "running":
             return self.current
+        running = self.running_jobs()
+        if running:
+            return running[-1]
         return self.jobs[-1] if self.jobs else None
 
     def render(self, description: str) -> None:
@@ -1095,16 +1160,20 @@ class RichProgress(_Tracker):
             )
         )
         job = self.focus_job()
+        running = self.running_jobs()
         if self._waiting_failure:
             lines.append(Text("job failed · press r to retry or q to quit", style="bold red"))
         elif job is not None and job.status == "running":
             current = Text("▶ ", style="cyan")
+            if len(running) > 1:
+                current.append(f"{len(running)} running · ", style="bold cyan")
             current.append(job.description, style="bold")
             current.append(f" · {job.key[:12]} · {_fmt_duration(self.elapsed() - job.started_at)}", style="dim")
             if self._quit:
                 current.append(" · stopping after this job", style="yellow")
-            if self.last_metric is not None:
-                metric_name, metric_step, metric_value = self.last_metric
+            metric = job.last_metric
+            if metric is not None:
+                metric_name, metric_step, metric_value = metric
                 current.append(f" · {metric_name}={metric_value} @ {metric_step}", style="cyan")
             lines.append(current)
         elif self._quit:
@@ -1180,6 +1249,7 @@ class RichProgress(_Tracker):
         table.add_column("state", no_wrap=True)
         table.add_column("key", no_wrap=True)
         table.add_column("params", overflow="ellipsis", no_wrap=True, max_width=48)
+        table.add_column("where", overflow="ellipsis", no_wrap=True, max_width=24)
         table.add_column("time", justify="right", no_wrap=True)
         entries = self._listed_jobs()
         selected_job = self._selected_job()
@@ -1195,11 +1265,19 @@ class RichProgress(_Tracker):
                 else:
                     timing = _fmt_duration(job.seconds)
                 selected = job.key == selected_key
+                where_parts = []
+                if job.host:
+                    where_parts.append(job.host)
+                if job.gpus:
+                    where_parts.append(f"gpu:{job.gpus}")
+                if not where_parts and job.experiment:
+                    where_parts.append(job.experiment)
                 table.add_row(
                     Text("›" if selected else " ", style="bold cyan"),
                     Text(job.status, style=self._STATUS_COLORS.get(job.status, "")),
                     job.key[:12],
                     job.description,
+                    " · ".join(where_parts),
                     timing,
                     style="reverse" if selected else "",
                 )
@@ -1315,7 +1393,21 @@ class RichProgress(_Tracker):
         table.add_column(overflow="fold")
         table.add_row("key", Text(job.key))
         table.add_row("state", Text(job.status, style=self._STATUS_COLORS.get(job.status, "")))
+        if job.phase is not None or job.experiment is not None:
+            table.add_row("scope", Text(f"{job.phase or '?'} / {job.experiment or '?'}"))
+        if any(value is not None for value in (job.host, job.slurm_job_id, job.gpus)):
+            parts = []
+            if job.host:
+                parts.append(f"host={job.host}")
+            if job.slurm_job_id:
+                parts.append(f"job={job.slurm_job_id}")
+            if job.gpus:
+                parts.append(f"gpus={job.gpus}")
+            table.add_row("slurm", Text(" · ".join(parts)))
         table.add_row("params", Text(job.description or "(no params)"))
+        if job.last_metric is not None:
+            metric_name, metric_step, metric_value = job.last_metric
+            table.add_row("metric", Text(f"{metric_name}={metric_value} @ {metric_step}", style="cyan"))
         if job.status == "running":
             duration = _fmt_duration(self.elapsed() - job.started_at)
         elif job.seconds is not None:

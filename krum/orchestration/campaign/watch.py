@@ -84,7 +84,14 @@ def _manifest_totals(directory: Path) -> tuple[int, int, str]:
 
 def _call_ui(ui: Any, name: str, *args: Any, **kwargs: Any) -> Any:
     method = getattr(ui, name, None)
-    return method(*args, **kwargs) if callable(method) else None
+    if not callable(method):
+        return None
+    try:
+        return method(*args, **kwargs)
+    except TypeError:
+        if not kwargs:
+            raise
+        return method(*args)
 
 
 def _set_attr(obj: Any, name: str, value: Any) -> None:
@@ -138,20 +145,41 @@ def watch_campaign(
                         path = Path(data["path"]) if data.get("path") else None
                         mark = getattr(ui, "mark_running", None)
                         if callable(mark):
-                            mark(key, description, path)
+                            _call_ui(
+                                ui,
+                                "mark_running",
+                                key,
+                                description,
+                                path,
+                                phase=event.phase,
+                                experiment=event.experiment,
+                                host=data.get("host"),
+                                slurm_job_id=data.get("slurm_job_id"),
+                                gpus=data.get("gpus"),
+                            )
                         else:
                             _call_ui(ui, "describe", description)
                     elif event.kind == "job_cached":
                         key = str(data.get("key") or "")
                         description = str(data.get("description") or "")
-                        _call_ui(ui, "mark_cached", key, description)
-                        ui.advance(ran=False, description=description)
+                        _call_ui(
+                            ui,
+                            "mark_cached",
+                            key,
+                            description,
+                            phase=event.phase,
+                            experiment=event.experiment,
+                        )
+                        _call_ui(ui, "advance", ran=False, description=description, key=key)
                     elif event.kind == "job_done":
-                        ui.advance(
+                        _call_ui(
+                            ui,
+                            "advance",
                             ran=True,
                             rerun=bool(data.get("rerun")),
                             duration=float(data.get("seconds") or 0.0),
                             description=str(data.get("description") or ""),
+                            key=str(data.get("key") or ""),
                         )
                     elif event.kind == "job_failed":
                         raw_params = data.get("params")
@@ -170,7 +198,19 @@ def watch_campaign(
                     elif event.kind == "job_retry":
                         _call_ui(ui, "retry_job", str(data.get("key") or ""))
                     elif event.kind == "job_progress":
-                        _call_ui(ui, "metric", data.get("name"), data.get("step"), data.get("value"))
+                        key = str(data.get("key") or "")
+                        job_metric = getattr(ui, "job_metric", None)
+                        if callable(job_metric) and key:
+                            job_metric(key, data.get("name"), data.get("step"), data.get("value"))
+                        else:
+                            _call_ui(
+                                ui,
+                                "metric",
+                                data.get("name"),
+                                data.get("step"),
+                                data.get("value"),
+                                key=key or None,
+                            )
                     elif event.kind == "log":
                         _call_ui(ui, "log", str(data.get("line") or ""))
                     elif event.kind == "campaign_finished":

@@ -125,6 +125,122 @@ class TuiLot2Test(unittest.TestCase):
             self.assertEqual(opened, [Path("/tmp/job-k1")])
             progress.close()
 
+    def test_concurrent_jobs_are_tracked_by_key(self) -> None:
+        """Interleaved jobs keep separate statuses, timings, metrics and metadata."""
+        from rich.console import Console
+
+        with unittest.mock.patch.dict(
+            os.environ, {"CI": "", "KRUM_NO_TUI": "", "KRUM_TUI": "", "TERM": "xterm-256color", "TTY_COMPATIBLE": "1"}
+        ):
+            progress = RichProgress(4, 4, stream=FakeTTY())
+            progress.mark_running("ka", "A", phase="theory", experiment="a", host="node1", slurm_job_id="101", gpus="0")
+            progress.mark_running(
+                "kb", "B", phase="applied", experiment="b", host="node2", slurm_job_id="102", gpus="1"
+            )
+            progress.job_metric("ka", "loss", 1, 0.5)
+            progress.job_metric("kb", "loss", 1, 0.25)
+            self.assertEqual([job.key for job in progress.running_jobs()], ["ka", "kb"])
+
+            def rendered(renderable: object) -> str:
+                output = io.StringIO()
+                Console(file=output, width=140).print(renderable)
+                return output.getvalue()
+
+            self.assertIn("2 running", rendered(progress._status_panel()))
+            progress.advance(ran=True, duration=2.0, description="B", key="kb")
+            self.assertEqual([job.key for job in progress.running_jobs()], ["ka"])
+            self.assertIn("loss=0.5 @ 1", rendered(progress._status_panel()))
+            progress.advance(ran=True, duration=3.0, description="A", key="ka")
+            self.assertEqual(progress.completed, 2)
+            self.assertEqual(progress.runs_done, 2)
+            by_key = {job.key: job for job in progress.jobs}
+            self.assertEqual(by_key["ka"].status, "done")
+            self.assertEqual(by_key["kb"].status, "done")
+            self.assertEqual(by_key["ka"].seconds, 3.0)
+            self.assertEqual(by_key["kb"].seconds, 2.0)
+            self.assertEqual(by_key["ka"].last_metric, ("loss", 1, 0.5))
+            self.assertEqual(by_key["kb"].last_metric, ("loss", 1, 0.25))
+            progress._timeline_key = "kb"
+            timeline = rendered(progress._timeline_panel())
+            self.assertIn("applied / b", timeline)
+            self.assertIn("host=node2", timeline)
+            self.assertIn("job=102", timeline)
+            self.assertIn("gpus=1", timeline)
+            self.assertIn("metric", timeline)
+            progress.close()
+
+    def test_watch_replays_interleaved_parallel_jobs_by_key(self) -> None:
+        """Watch tails interleaved events and attaches them to the matching job key."""
+        from krum.orchestration.watch import watch_campaign
+
+        directory = Path(tempfile.mkdtemp(prefix="krum-watch-")) / "parallel"
+        events = directory / "events"
+        events.mkdir(parents=True)
+        manifest = {
+            "campaign": "parallel",
+            "title": "parallel",
+            "backend": "slurm",
+            "profile": "test",
+            "phases": [
+                {
+                    "name": "theory",
+                    "experiments": [
+                        {"name": "a", "jobs": 1, "runs": 1},
+                        {"name": "b", "jobs": 1, "runs": 1},
+                    ],
+                }
+            ],
+        }
+        (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        records = [
+            ("campaign_started", 1.0, None, None, {"total_jobs": 2, "total_runs": 2}),
+            (
+                "job_started",
+                1.1,
+                "theory",
+                "a",
+                {"key": "ka", "description": "A", "host": "node1", "slurm_job_id": "101", "gpus": "0"},
+            ),
+            (
+                "job_started",
+                1.2,
+                "theory",
+                "b",
+                {"key": "kb", "description": "B", "host": "node2", "slurm_job_id": "102", "gpus": "1"},
+            ),
+            ("job_progress", 1.3, "theory", "a", {"key": "ka", "name": "loss", "step": 1, "value": 0.5}),
+            ("job_progress", 1.4, "theory", "b", {"key": "kb", "name": "loss", "step": 1, "value": 0.25}),
+            ("job_done", 1.8, "theory", "b", {"key": "kb", "description": "B", "seconds": 0.6}),
+            ("job_done", 2.1, "theory", "a", {"key": "ka", "description": "A", "seconds": 0.9}),
+            ("campaign_finished", 2.2, None, None, {"status": "done", "seconds": 1.2}),
+        ]
+        lines = [
+            json.dumps({
+                "kind": kind,
+                "campaign": "parallel",
+                "timestamp": stamp,
+                "phase": phase,
+                "experiment": experiment,
+                "data": data,
+            })
+            for kind, stamp, phase, experiment, data in records
+        ]
+        (events / "campaign.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        with unittest.mock.patch.dict(os.environ, {"KRUM_NO_TUI": "1"}):
+            progress = RichProgress(2, 2, stream=FakeTTY())
+            report = watch_campaign(directory, progress=progress)
+        self.assertEqual(report["status"], "done")
+        by_key = {job.key: job for job in progress.jobs}
+        self.assertEqual(by_key["ka"].status, "done")
+        self.assertEqual(by_key["kb"].status, "done")
+        self.assertEqual(by_key["ka"].host, "node1")
+        self.assertEqual(by_key["kb"].host, "node2")
+        self.assertEqual(by_key["ka"].gpus, "0")
+        self.assertEqual(by_key["kb"].seconds, 0.6)
+        self.assertEqual(by_key["ka"].seconds, 0.9)
+        self.assertEqual(by_key["ka"].last_metric, ("loss", 1, 0.5))
+        self.assertEqual(by_key["kb"].last_metric, ("loss", 1, 0.25))
+
     def test_plain_progress_honours_no_color(self) -> None:
         """The plain fallback emits no ANSI colors under NO_COLOR."""
         with unittest.mock.patch.dict(os.environ, {"NO_COLOR": "1", "TERM": "xterm-256color"}):
