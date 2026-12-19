@@ -231,7 +231,10 @@ class ObservationCliTest(unittest.TestCase):
         listing = io.StringIO()
         with contextlib.redirect_stdout(listing):
             self.assertEqual(main(["campaign", "list", "--root", str(self.campaigns)]), 0)
-        self.assertIn("logs  done  cli-obs", listing.getvalue())
+        self.assertIn("Campaigns", listing.getvalue())
+        self.assertIn("logs", listing.getvalue())
+        self.assertIn("done", listing.getvalue())
+        self.assertIn("cli-obs", listing.getvalue())
         listing_json = io.StringIO()
         with contextlib.redirect_stdout(listing_json):
             self.assertEqual(main(["campaign", "list", "--root", str(self.campaigns), "--json"]), 0)

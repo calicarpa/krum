@@ -547,12 +547,30 @@ class CacheCliTest(unittest.TestCase):
         shown = io.StringIO()
         with contextlib.redirect_stdout(shown):
             self.assertEqual(main(["profiles", "show", "work", "--config", str(config)]), 0)
-        self.assertIn("backend: local", shown.getvalue())
+        self.assertIn("Profile · work", shown.getvalue())
+        self.assertIn("backend", shown.getvalue())
+        self.assertIn("local", shown.getvalue())
+        self.assertIn("partition", shown.getvalue())
+        listed = io.StringIO()
+        with contextlib.redirect_stdout(listed):
+            self.assertEqual(main(["profiles", "list", "--config", str(config)]), 0)
+        self.assertIn("Profiles", listed.getvalue())
+        self.assertIn("config files:", listed.getvalue())
         doctor_out = io.StringIO()
         with contextlib.redirect_stdout(doctor_out):
             code = main(["doctor", str(self.definition), "--config", str(config), "--profile", "work"])
         self.assertEqual(code, 0)
-        self.assertIn("[ok  ] definition", doctor_out.getvalue())
+        doctor_text = doctor_out.getvalue()
+        self.assertIn("Doctor · Krum", doctor_text)
+        self.assertIn("definition", doctor_text)
+        self.assertIn("✓ ok", doctor_text)
+        status_out = io.StringIO()
+        with contextlib.redirect_stdout(status_out):
+            self.assertEqual(main(["status", "c1", "--root", str(self.campaigns)]), 0)
+        status_text = status_out.getvalue()
+        self.assertIn("Status · c1", status_text)
+        self.assertIn("completed", status_text)
+        self.assertIn("done", status_text)
         stale_error = io.StringIO()
         with contextlib.redirect_stderr(stale_error):
             code = main(["profiles", "show", "missing", "--config", str(config)])

@@ -1050,11 +1050,24 @@ def _cmd_campaign(args: argparse.Namespace) -> int:
     if not entries:
         print("no campaigns found")
         return 0
+    from rich.console import Console
+    from rich.text import Text
+
+    table = _new_table(f"Campaigns · {len(entries)}")
+    table.add_column("campaign", no_wrap=True, overflow="ellipsis")
+    table.add_column("status", no_wrap=True)
+    table.add_column("title", no_wrap=True, overflow="ellipsis")
+    table.add_column("backend", no_wrap=True)
+    table.add_column("profile", no_wrap=True)
     for item in entries:
-        print(
-            f"{item['campaign']}  {item['status']}  {item['title'] or ''}  "
-            f"[{item['backend'] or '?'}/{item['profile'] or '?'}]  {item['directory']}"
+        table.add_row(
+            item["campaign"],
+            _status_cell(item["status"]),
+            Text(str(item["title"] or "—")),
+            Text(str(item["backend"] or "—")),
+            Text(str(item["profile"] or "—")),
         )
+    Console().print(table)
     return 0
 
 
@@ -1075,22 +1088,146 @@ def _cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
-def _print_cache_table(entries: Sequence[Any], *, title: str) -> None:
-    """Render cache entries as a Rich table resembling the TUI/summary panels."""
+def _new_table(title: str, *, expand: bool = False) -> Any:
+    """Create a consistent Rich table used by CLI human-readable output."""
     from rich import box
-    from rich.console import Console
     from rich.table import Table
-    from rich.text import Text
 
-    table = Table(
+    return Table(
         title=title,
         title_justify="left",
         header_style="bold dim",
         border_style="dim",
         box=box.ROUNDED,
         padding=(0, 1),
-        expand=True,
+        expand=expand,
     )
+
+
+_STATUS_STYLES = {
+    "starting": "yellow",
+    "pausing": "yellow",
+    "paused": "yellow",
+    "running": "cyan",
+    "submitted": "cyan",
+    "done": "green",
+    "completed": "green",
+    "cached": "dim",
+    "stopped": "yellow",
+    "stale": "yellow",
+    "interrupted": "yellow",
+    "cancelled": "red",
+    "failed": "red",
+    "unknown": "dim",
+}
+
+
+def _status_cell(value: Any) -> Any:
+    from rich.text import Text
+
+    if isinstance(value, bool):
+        return Text("yes" if value else "no", style="green" if value else "dim")
+    if value is None:
+        return Text("—", style="dim")
+    text = str(value)
+    return Text(text, style=_STATUS_STYLES.get(text.lower(), ""))
+
+
+def _print_status(snapshot: Mapping[str, Any]) -> None:
+    """Print a local/Slurm status snapshot as readable Rich tables."""
+    from rich.console import Console
+    from rich.text import Text
+
+    console = Console()
+    campaign = str(snapshot.get("campaign") or snapshot.get("title") or "campaign")
+    table = _new_table(f"Status · {campaign}")
+    table.add_column("field", style="dim", no_wrap=True)
+    table.add_column("value", overflow="fold")
+    for key, value in snapshot.items():
+        if key in {"jobs", "heartbeats", "alerts"}:
+            continue
+        if isinstance(value, Mapping):
+            cell: Any = Text(" · ".join(f"{name}={item}" for name, item in value.items()))
+        elif key == "elapsed" and isinstance(value, (int, float)):
+            cell = Text(f"{float(value):.3f} s")
+        else:
+            cell = _status_cell(value)
+        table.add_row(str(key), cell)
+    console.print(table)
+    jobs = snapshot.get("jobs")
+    if isinstance(jobs, list) and jobs:
+        jobs_table = _new_table(f"Jobs · {campaign}", expand=True)
+        columns = ("phase", "experiment", "role", "job_id", "state", "retryable", "stalled", "node", "gres")
+        for column in columns:
+            jobs_table.add_column(column, no_wrap=True, overflow="ellipsis")
+        for job in jobs:
+            if not isinstance(job, Mapping):
+                continue
+            cells = []
+            for column in columns:
+                value = job.get(column)
+                if column == "state":
+                    cells.append(_status_cell(value))
+                elif isinstance(value, bool):
+                    cells.append(Text("yes" if value else "no", style="green" if value else "dim"))
+                else:
+                    cells.append(Text("—" if value is None else str(value), style="dim" if value is None else ""))
+            jobs_table.add_row(*cells)
+        console.print(jobs_table)
+    heartbeats = snapshot.get("heartbeats")
+    if isinstance(heartbeats, Mapping) and heartbeats:
+        heartbeat_table = _new_table(f"Heartbeats · {campaign}", expand=True)
+        columns = ("heartbeat", "age", "pid", "host", "partition", "slurm_job_id", "gpus")
+        for column in columns:
+            heartbeat_table.add_column(column, no_wrap=True, overflow="ellipsis")
+        for name, payload in heartbeats.items():
+            if not isinstance(payload, Mapping):
+                continue
+            age = payload.get("age_seconds")
+            age_text = f"{float(age):.1f} s" if isinstance(age, (int, float)) else "—"
+            heartbeat_table.add_row(
+                str(name),
+                age_text,
+                *[
+                    "—" if payload.get(field) is None else str(payload.get(field))
+                    for field in ("pid", "host", "partition", "slurm_job_id", "gpus")
+                ],
+            )
+        console.print(heartbeat_table)
+    alerts = snapshot.get("alerts")
+    if isinstance(alerts, list) and alerts:
+        alert_table = _new_table(f"Alerts · {campaign}", expand=True)
+        columns = ("kind", "phase", "experiment", "job_id", "age_seconds", "timeout_seconds")
+        for column in columns:
+            alert_table.add_column(column, no_wrap=True, overflow="ellipsis")
+        for alert in alerts:
+            if isinstance(alert, Mapping):
+                alert_table.add_row(*[
+                    "—" if alert.get(column) is None else str(alert.get(column)) for column in columns
+                ])
+        console.print(alert_table)
+
+
+def _print_profile_table(name: str, backend: str, options: Mapping[str, Any], *, title: str) -> None:
+    """Print one profile as a field/value table."""
+    from rich.console import Console
+
+    table = _new_table(title)
+    table.add_column("field", style="dim", no_wrap=True)
+    table.add_column("value", overflow="fold")
+    table.add_row("name", name)
+    table.add_row("backend", backend)
+    for key, value in options.items():
+        table.add_row(str(key), str(value))
+    Console().print(table)
+
+
+def _print_cache_table(entries: Sequence[Any], *, title: str) -> None:
+    """Render cache entries as a Rich table resembling the TUI/summary panels."""
+    from rich.console import Console
+    from rich.text import Text
+
+    table = _new_table(title, expand=True)
     table.add_column("phase", no_wrap=True, overflow="ellipsis")
     table.add_column("experiment", no_wrap=True, overflow="ellipsis")
     table.add_column("status", no_wrap=True)
@@ -1098,12 +1235,11 @@ def _print_cache_table(entries: Sequence[Any], *, title: str) -> None:
     table.add_column("size", justify="right", no_wrap=True)
     table.add_column("age", justify="right", no_wrap=True)
     table.add_column("path", no_wrap=True, overflow="ellipsis", ratio=1)
-    status_styles = {"done": "green", "failed": "red", "cached": "dim", "unknown": "dim"}
     for entry in entries:
         table.add_row(
             entry.phase,
             entry.experiment,
-            Text(entry.status, style=status_styles.get(entry.status, "")),
+            Text(entry.status, style=_STATUS_STYLES.get(entry.status, "")),
             entry.key[:16],
             _format_cache_size(entry.bytes),
             f"{entry.age_seconds / 86400.0:.1f}d",
@@ -1202,11 +1338,25 @@ def _cmd_profiles(args: argparse.Namespace) -> int:
                 )
             )
         else:
+            from rich.console import Console
+            from rich.text import Text
+
+            table = _new_table(f"Profiles · {len(loaded.profiles)}", expand=True)
+            table.add_column("profile", no_wrap=True)
+            table.add_column("default", no_wrap=True)
+            table.add_column("backend", no_wrap=True)
+            table.add_column("options", overflow="ellipsis", ratio=1)
             for name, profile in sorted(loaded.profiles.items()):
-                marker = " *" if name == loaded.default_profile else ""
-                print(f"{name}{marker}  backend={profile.backend}  options={dict(profile.options)}")
+                options_text = " · ".join(f"{key}={value}" for key, value in profile.options.items())
+                table.add_row(
+                    name,
+                    Text("yes", style="green") if name == loaded.default_profile else Text("no", style="dim"),
+                    profile.backend,
+                    Text(options_text or "—"),
+                )
+            Console().print(table)
             if loaded.files:
-                print("config files: " + ", ".join(str(path) for path in loaded.files))
+                Console().print("[dim]config files: " + ", ".join(str(path) for path in loaded.files) + "[/]")
         return 0
     name = args.name
     if name not in loaded.profiles:
@@ -1222,10 +1372,7 @@ def _cmd_profiles(args: argparse.Namespace) -> int:
             )
         )
     else:
-        print(f"name: {profile.name}")
-        print(f"backend: {profile.backend}")
-        for key, value in profile.options.items():
-            print(f"{key}: {value}")
+        _print_profile_table(profile.name, profile.backend, profile.options, title=f"Profile · {profile.name}")
     return 0
 
 
@@ -1235,13 +1382,13 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     import sys as _sys
 
     failures = 0
+    rows: list[tuple[str, str, str]] = []
 
     def report(status: str, label: str, detail: str = "") -> None:
         nonlocal failures
         if status == "fail":
             failures += 1
-        suffix = f" — {detail}" if detail else ""
-        print(f"[{status:<4}] {label}{suffix}")
+        rows.append((status, label, detail))
 
     report("ok", "python", platform.python_version())
     report("ok", "krum", __version__)
@@ -1288,6 +1435,21 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         report("warn", "uv", "uv not found on PATH")
     else:
         report("ok", "uv", _shutil.which("uv") or "")
+    from rich.console import Console
+    from rich.text import Text
+
+    table = _new_table(f"Doctor · Krum {__version__}", expand=True)
+    table.add_column("status", no_wrap=True)
+    table.add_column("check", no_wrap=True)
+    table.add_column("detail", overflow="fold", ratio=1)
+    status_cells = {
+        "ok": Text("✓ ok", style="green"),
+        "warn": Text("! warn", style="yellow"),
+        "fail": Text("✗ fail", style="red"),
+    }
+    for status, label, detail in rows:
+        table.add_row(status_cells.get(status, Text(status)), label, detail or "—")
+    Console().print(table)
     return 1 if failures else 0
 
 
@@ -1309,8 +1471,7 @@ def _cmd_control(args: argparse.Namespace) -> int:
         if args.as_json:
             print(json.dumps(snapshot, indent=2, sort_keys=True, default=str))
         else:
-            for key, value in snapshot.items():
-                print(f"{key}: {value}")
+            _print_status(snapshot)
         return 0
     raise ValueError(f"unknown control command: {command}")
 
