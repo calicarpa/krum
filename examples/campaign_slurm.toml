@@ -1,0 +1,39 @@
+# Example krum profile configuration for a Slurm/Jean Zay-like cluster.
+# Copy/adapt into your project's krum.toml and adjust account/partition paths.
+
+default_profile = "local"
+
+[profiles.local]
+backend = "local"
+campaign_dir = "results/campaigns"
+
+[profiles.jean-zay]
+backend = "slurm"
+partition = "cpu_p1"
+account = "my_project"
+qos = "normal"
+time = "02:00:00"
+nodes = 1
+ntasks = 1
+cpus_per_task = 4
+mem = "16G"
+modules = ["python/3.14"]
+setup = ["cd $WORK/my-study"]
+work_dir = "$WORK/my-study"
+campaign_dir = "$WORK/my-study/results/campaigns"
+# Pre-sync the uv environment on shared storage; compute nodes have no network.
+python = "uv run --offline --frozen python"
+sbatch_options = ["--hint=nomultithread"]
+
+[profiles.jean-zay-gpu]
+backend = "slurm"
+partition = "gpu_p1"
+account = "my_project"
+time = "06:00:00"
+gres = "gpu:1"
+cpus_per_task = 8
+modules = ["python/3.14"]
+setup = ["cd $WORK/my-study"]
+work_dir = "$WORK/my-study"
+campaign_dir = "$WORK/my-study/results/campaigns"
+python = "uv run --offline --frozen python"

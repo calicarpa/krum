@@ -6,10 +6,10 @@ resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
     "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
+    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "python_full_version < '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
@@ -531,6 +531,7 @@ name = "krum"
 version = "0.10.1"
 source = { editable = "." }
 dependencies = [
+    { name = "rich" },
     { name = "torch" },
     { name = "torchvision" },
 ]
@@ -554,14 +555,12 @@ experiments = [
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "pandas" },
-    { name = "rich" },
     { name = "seaborn" },
 ]
 
 [package.dev-dependencies]
 dev = [
     { name = "pytest" },
-    { name = "rich" },
     { name = "sphinx-autobuild" },
 ]
 
@@ -573,7 +572,7 @@ requires-dist = [
     { name = "pandas", marker = "extra == 'experiments'", specifier = ">=2.2.0" },
     { name = "pandas-stubs", marker = "extra == 'dev'", specifier = "~=3.1.2" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=4.7.0" },
-    { name = "rich", marker = "extra == 'experiments'", specifier = ">=13.0.0" },
+    { name = "rich", specifier = ">=13.0.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.8" },
     { name = "seaborn", marker = "extra == 'experiments'", specifier = ">=0.13.0" },
     { name = "shibuya", marker = "extra == 'dev'", specifier = ">=2026.7.12" },
@@ -591,7 +590,6 @@ provides-extras = ["experiments", "dev"]
 [package.metadata.requires-dev]
 dev = [
     { name = "pytest", specifier = ">=9.0.3" },
-    { name = "rich", specifier = ">=13.0.0" },
     { name = "sphinx-autobuild", specifier = ">=2024.10.3" },
 ]
 

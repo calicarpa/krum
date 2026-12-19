@@ -17,3 +17,8 @@ Modules
    storage
    tracing
    execution
+   campaign
+   backends
+   events
+   configuration
+   cli

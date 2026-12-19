@@ -8,22 +8,26 @@ And once a sweep takes an hour, you do not want a one-line change to
 repeat the runs that were already fine. How do you go from a one-off run
 to a reproducible, structured experiment?
 
-Krum provides three tools for this:
+Krum provides the building blocks for this:
 
-* :class:`~krum.orchestration.metrics.Metric`: a named channel you push
+* :class:`~krum.orchestration.core.metrics.Metric`: a named channel you push
   ``(step, value)`` samples into during a run.
 * :class:`~krum.orchestration.Orchestrator`: drives multiple runs, keeps
   each one's output in a folder of its own, and skips the runs it has
   already recorded.
-* :class:`~krum.orchestration.metrics.MetricTable`: what a metric reads back
+* :class:`~krum.orchestration.core.metrics.MetricTable`: what a metric reads back
   as. Deliberately not a dataframe — it holds plain Python lists, so krum
   needs no dataframe library of its own, and hands the analysis to whichever
   one you prefer.
+* :class:`~krum.orchestration.Campaign`, :class:`~krum.orchestration.Phase` and
+  :class:`~krum.orchestration.Experiment`: optional declarations that group
+  independent orchestrators into one campaign with a shared live CLI display,
+  event log, planning, reports and (optionally) Slurm submission.
 
 The Metric object
 -----------------
 
-A :class:`~krum.orchestration.metrics.Metric` is created inside an
+A :class:`~krum.orchestration.core.metrics.Metric` is created inside an
 experiment function with a name and a value type:
 
 .. code-block:: python
@@ -35,14 +39,14 @@ experiment function with a name and a value type:
 
 .. warning::
 
-   :class:`~krum.orchestration.metrics.Metric` can only be created
+   :class:`~krum.orchestration.core.metrics.Metric` can only be created
    **inside** a run driven by
    :meth:`~krum.orchestration.Orchestrator.run`. Creating one outside an
-   active job raises :exc:`~krum.orchestration.metrics.NoActiveJob`. The
+   active job raises :exc:`~krum.orchestration.core.metrics.NoActiveJob`. The
    metric finds the running job through a context variable, so you never
    pass the orchestrator to it.
 
-Each call to :meth:`~krum.orchestration.metrics.Metric.push` appends one
+Each call to :meth:`~krum.orchestration.core.metrics.Metric.push` appends one
 sample to that job's own file:
 
 .. code-block:: python
@@ -83,7 +87,7 @@ Two things differ from a plain loop:
   computes what actually changed.
 
 :meth:`~krum.orchestration.Orchestrator.get` returns a
-:class:`~krum.orchestration.metrics.MetricTable` with one row per recorded
+:class:`~krum.orchestration.core.metrics.MetricTable` with one row per recorded
 step, columns for every run parameter, and the ``step``, ``value`` and
 ``job_key`` of the sample:
 
@@ -100,7 +104,7 @@ step, columns for every run parameter, and the ``step``, ``value`` and
    frame = table.to_pandas()        # needs pandas installed
    table.to_csv("accuracy.csv")     # needs nothing
 
-For anything else, hand :meth:`~krum.orchestration.metrics.MetricTable.to_dict`
+For anything else, hand :meth:`~krum.orchestration.core.metrics.MetricTable.to_dict`
 to the library you use. The shipped ``to_pandas`` is written against
 ``to_dict`` alone, so a converter you write yourself is in no way
 second-class:
@@ -363,6 +367,9 @@ do without running any of it:
    for decision in orchestrator.plan():
        print(decision)
 
+   # or from the CLI:
+   # uv run krum plan campaign.py --verbose --json
+
 .. code-block:: text
 
    skip 3ca7515b22969224
@@ -376,84 +383,207 @@ to the orchestrator to recompute regardless.
 Watching a drain
 ----------------
 
-On an interactive terminal, ``drain()`` draws a live line with the job in
-flight, how many jobs ran, how many were reused, the elapsed time, and an
-estimated time remaining computed from the jobs that actually executed:
+On a wide interactive terminal ``drain()`` uses a full-height alternate-screen
+panel: the ``Krum · the Library`` wordmark is printed before entering the
+panel, recent job logs and live metrics fill the main area, and a status panel
+with the Rich progress bar and commands stays pinned at the bottom:
 
 .. code-block:: text
 
-   ⠋ aggregator=MultiKrum · f=1 · seed=9  10 run · 10 cached  0:00:14  ETA 00:02  3.1 job/s
+   ┌──────────────────────────────────────────────────────────────────────┐
+   │ ◈ Krum 0.10.1 · the Library · my_campaign                            │
+   │   running seed=1                                                     │
+   │   loss=0.42 @ 30                                                     │
+   │                                                                      │
+   │ ╭─ ◈ Krum 0.10.1 · running ─────────────────────────────────────────╮ │
+   │ │ my_campaign · 24 jobs · 10 cached                                 │ │
+   │ │ ━━━━━━━━━━━━━━━━━━━━━━━━━ 12/24 · 5 run · 4 cached · 3 failed     │ │
+   │ │ elapsed 14.000 s · ETA 2.000 s · 314.0 ms/job                     │ │
+   │ │ ▶ aggregator=MultiKrum · f=1 · seed=9 · loss=0.42 @ 30            │ │
+   │ │ q quit  p jobs  l logs  t timeline  e error  space pause  o open  │ │
+   │ │ r retry  c copy cycle  C JSON  ? help                             │ │
+   │ ╰───────────────────────────────────────────────────────────────────╯ │
+   └──────────────────────────────────────────────────────────────────────┘
 
-When the drain ends it prints a summary table:
+The panel shows the current phase/experiment/job, counters, Rich progress
+bar, elapsed time, ETA computed from jobs that actually executed, average time
+per job, and the latest metric pushed through
+:meth:`~krum.orchestration.core.metrics.Metric.push`. Its title also shows the
+Krum mark, installed version and current state (``starting``, ``running``,
+``paused``, ``failed``, ``stopping`` or ``done``). Existing
+metric pushes feed ``job_progress`` events automatically (inline and through
+subprocess workers); no extra progress API is required. The terminal tab title
+also shows ``Krum · phase · experiment · i/N``.
+
+Interactive shortcuts:
+
+* ``q`` stops the campaign after the current job.
+* ``p`` lists jobs; ``j``/``k`` select one and ``Enter`` opens its timeline.
+* ``l`` browses captured logs; ``/`` searches, ``y`` copies the last matching
+  line.
+* ``t`` / ``e`` open the current/last timeline / last failure.
+* ``r`` retries the failed job while waiting on an error; ``s`` skips the
+  failed experiment and continues the campaign; ``q`` quits.
+* ``space`` pauses/resumes before the next job; ``o`` opens the job/campaign
+  folder.
+* ``c`` cycles failure copy formats: Markdown → agent prompt → JSON;
+  ``C`` copies JSON directly (OSC 52 clipboard).
+* ``?`` toggles shortcut help; ``Esc`` closes the current detail view.
+
+When the drain ends, the terminal is restored and a summary table is printed:
 
 .. code-block:: text
 
    Sweep complete
-   ┌────────────┬─────────────┐
-   │ Run        │          10 │
-   │ Cached     │          10 │
-   │ Failed     │           0 │
-   │ Elapsed    │       00:14 │
-   │ Throughput │  1.4 job/s  │
-   └────────────┴─────────────┘
+   ┌────────────┬──────────────┐
+   │ Run        │           10 │
+   │ Cached     │           10 │
+   │ Failed     │            0 │
+   │ Elapsed    │     14.000 s │
+   │ ETA        │      2.000 s │
+   │ Throughput │ 314.0 ms/job │
+   └────────────┴──────────────┘
 
 ``Rerun`` is listed when a job is retried after a failed attempt. A drain is
-fail-fast, so the job that raises stops it, and the console then names that job
-before printing the summary — its full key, the parameters it ran with, the
-folder holding its traceback, and the traceback itself, with the final
-exception line highlighted:
+fail-fast by default: the job that raises stops it, and the console names that
+job before printing the summary — campaign/phase/experiment context, full key,
+parameters, clickable folder and folded traceback with the final exception
+line highlighted. In an interactive terminal the drain waits on that panel so
+``r`` can retry the job, ``s`` can skip the experiment or ``q`` can quit. The
+same details appear in the message of the
+:class:`~krum.orchestration.RunFailed` raised by ``drain()``; ``--keep-going``
+(or ``s``) lets later independent experiments continue when appropriate.
 
-.. code-block:: text
-
-   ╭─ Job failed ──────────────────────────────────────────────────────╮
-   │ key     9c438775f143a707fe478cfadabc540b                          │
-   │ folder  /runs/9c438775f143a707fe478cfadabc540b                    │
-   │ params  seed=62 · work=0.12 · marker=/tmp/fail-once               │
-   │                                                                   │
-   │ Traceback (most recent call last):                                │
-   │   File "sweep.py", line 38, in flaky_job                          │
-   │     raise RuntimeError("transient failure, retry this job")       │
-   │ RuntimeError: transient failure, retry this job                   │
-   ╰───────────────────────────────────────────────────────────────────╯
-
-The same details are in the message of the :class:`~krum.orchestration.RunFailed`
-that ``drain()`` raises, so a headless run leaves them in its logs.
-
-The table's layout comes from ``rich``, which the ``experiments`` extra
-installs; without it the display falls back to a plain single line with the
-same counts. Both are silent when standard error is not a terminal, so a
-redirected sweep gets no escape codes in its logs, and ``progress=False`` turns
-them off entirely:
+The interactive panel comes from ``rich``, which ships with krum and is
+imported lazily when a drain needs it. On a narrow or dumb terminal, in CI, or
+when ``KRUM_NO_TUI=1`` / ``KRUM_TUI=plain`` is set, the display falls back to a
+plain single line with the same counters and timing. Output is silent when
+standard error is not a terminal, so redirected sweeps get no escape codes,
+and ``progress=False`` turns it off entirely:
 
 .. code-block:: python
 
    orchestrator = Orchestrator(..., progress=False)
 
-Passing a stream instead of ``True`` draws there whatever it is, which is how a
-sweep is watched from a file, a socket, or a notebook cell:
+Passing a stream instead of ``True`` draws the plain line there, which is how
+a sweep is watched from a file, a socket or a notebook cell:
 
 .. code-block:: python
 
    with open("sweep.log", "a") as log:
        Orchestrator(..., progress=log).drain()
 
-Passing a :class:`~krum.orchestration.progress.Progress` brings your own
+Passing a :class:`~krum.orchestration.ui.progress.Progress` brings your own
 display. It is driven exactly as the built-in ones are, and it owns its own
 totals, so a custom renderer does not need to be told how many jobs are
 queued:
 
 .. code-block:: python
 
-   from krum.orchestration.progress import NullProgress
+   from krum.orchestration.ui.progress import NullProgress
 
    orchestrator = Orchestrator(..., progress=NullProgress())
 
 The renderer is chosen once per drain: no stream means
-:class:`~krum.orchestration.progress.NullProgress`, a stream with ``rich``
-importable means
-:class:`~krum.orchestration.progress.RichProgress`, and a stream without it
-means :class:`~krum.orchestration.progress.PlainProgress`. The number of jobs
-that will actually run is only counted when something is going to draw it.
+:class:`~krum.orchestration.ui.progress.NullProgress`, an interactive terminal
+wide enough for the panel means
+:class:`~krum.orchestration.ui.progress.RichProgress`, and anything else means
+:class:`~krum.orchestration.ui.progress.PlainProgress`. ``NO_COLOR`` disables
+colors cleanly without changing the layout. The number of jobs that will
+actually run is only counted when something is going to draw it.
+
+Campaigns, profiles and the krum CLI
+------------------------------------
+
+For multi-experiment research, declare a campaign in a Python file (convention:
+``campaign.py``) whose ``campaign()`` function returns a
+:class:`~krum.orchestration.Campaign`. Each experiment's builder returns its
+own independent :class:`~krum.orchestration.Orchestrator` with jobs already
+enqueued and must not drain it; its optional ``finalize`` callback runs only
+after the whole experiment succeeded:
+
+.. code-block:: python
+
+   from krum.orchestration import Campaign, Experiment, Phase
+
+   def campaign() -> Campaign:
+       return Campaign(
+           title="geogossip",
+           root="results/campaigns",
+           phases=[
+               Phase("theory", [Experiment("e1 exactness", build=build_e1, finalize=finalize_e1)]),
+               Phase("applied", [Experiment("e7 fedfusion", build=build_e7, finalize=finalize_e7)]),
+           ],
+       )
+
+Experiments can also declare ``description``, ``tags``, ``expected_seconds``
+and backend ``resources``. The campaign runner shares only the display and the
+append-only JSONL event log; every experiment keeps its own store, cache, queue
+and provenance.
+
+.. code-block:: bash
+
+   # Local execution with the shared full-height panel
+   uv run krum run campaign.py --phase theory
+   uv run krum run campaign.py --keep-going --bell
+
+   # Dry-run cache decisions, estimated time and miss reasons
+   uv run krum plan campaign.py --phase theory --verbose
+
+   # Observe, inspect and control any campaign from its persisted events
+   uv run krum watch <campaign-id>
+   uv run krum logs <campaign-id> --experiment "e1 exactness" --follow
+   uv run krum status <campaign-id> --json
+   uv run krum pause|resume|cancel <campaign-id>
+   uv run krum report <campaign-id> --format md|json|html
+   uv run krum retry <campaign-id>
+
+   # Cache maintenance and diagnostics
+   uv run krum cache list <campaign-id>
+   uv run krum cache clean <campaign-id> --stale --dry-run
+   uv run krum profiles list
+   uv run krum doctor campaign.py --profile jean-zay
+
+Profiles in ``krum.toml`` / ``profile.toml`` / ``profiles.toml`` (TOML, JSON,
+or YAML with PyYAML) select the backend (``local`` by default, or ``slurm`` for
+the generic Slurm backend). A minimal Slurm profile looks like:
+
+.. code-block:: toml
+
+   [profiles.jean-zay]
+   backend = "slurm"
+   partition = "cpu_p1"
+   account = "my_project"
+   time = "02:00:00"
+   modules = ["python/3.14"]
+   setup = ["source $WORK/envs/krum/bin/activate"]
+   work_dir = "$WORK/my-study"
+   campaign_dir = "$WORK/krum-campaigns"
+   python = "uv run --offline --frozen python"
+
+Submit the same declaration to Slurm, inspect the generated scripts first, and
+attach or detach the monitor:
+
+.. code-block:: bash
+
+   uv run krum submit campaign.py --profile jean-zay --dry-run
+   uv run krum submit campaign.py --profile jean-zay
+   uv run krum submit campaign.py --profile jean-zay --detach --campaign-id study-1
+   uv run krum retry <slurm-campaign-id> --detach
+   uv run krum status <slurm-campaign-id> --json
+
+Slurm submission creates one ``sbatch`` script per experiment in
+``<campaign>/slurm``, orders phases with ``afterok`` dependencies, adds a
+``afterany`` finalizer job, records worker heartbeats and merges status with
+``squeue`` plus an ``sacct`` fallback for terminal states such as ``TIMEOUT`` or
+``OUT_OF_MEMORY``. Compute nodes run ``python -m krum.orchestration.worker``
+without a TUI and write the same JSONL events on shared storage. Each campaign
+also writes ``manifest.json``, ``state.json``, ``summary.json`` and JSONL
+events under ``<root>/<campaign-id>/``.
+
+For the complete command reference, profile precedence, Slurm/Jean Zay
+checklist and troubleshooting, see :doc:`orchestration_cli`. The module layout
+is documented in :doc:`/reference/orchestration/index`.
 
 Systematic benchmark
 --------------------

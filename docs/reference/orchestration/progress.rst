@@ -1,7 +1,7 @@
 Progress
 ========
 
-.. automodule:: krum.orchestration.progress
+.. automodule:: krum.orchestration.ui.progress
    :members:
    :undoc-members:
    :show-inheritance:
