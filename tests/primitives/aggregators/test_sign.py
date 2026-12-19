@@ -29,11 +29,6 @@ class SignParameterizationTest(unittest.TestCase):
             self.assertIs(Sign[base].base, base)
             self.assertTrue(issubclass(Sign[base], Sign))
 
-    def test_variants_are_cached(self) -> None:
-        """The same base returns the same Sign variant."""
-        self.assertIs(Sign[Average], Sign[Average])
-        self.assertIsNot(Sign[Average], Sign[Median])
-
     def test_rejects_non_aggregator_parameter(self) -> None:
         """Only Aggregator subclasses parameterize Sign."""
         with self.assertRaises(TypeError):

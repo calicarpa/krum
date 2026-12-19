@@ -49,27 +49,21 @@ class Sign(Aggregator):
 
     The result is a sign vector, and an exactly tied coordinate is resolved by
     the ``tie`` policy: a deterministic ``1`` or ``-1``, or a probability in
-    ``[0, 1]`` of returning ``+1``. Each parameterization is cached, so
-    ``Sign[Average] is Sign[Average]``.
+    ``[0, 1]`` of returning ``+1``.
     """
 
     base: ClassVar[type[Aggregator]]
-    _variants: ClassVar[dict[type[Aggregator], type[Sign]]] = {}
 
     def __class_getitem__(cls, base: type[Aggregator]) -> type[Sign]:
         """Return the ``Sign`` variant bound to ``base``."""
         if not (isinstance(base, type) and issubclass(base, Aggregator)):
             msg = f"Expected an Aggregator subclass, got {base!r}"
             raise TypeError(msg)
-        variant = cls._variants.get(base)
-        if variant is None:
-            variant = type(
-                f"Sign[{base.__name__}]",
-                (cls,),
-                {"base": base, "__module__": cls.__module__},
-            )
-            cls._variants[base] = variant
-        return variant
+        return type(
+            f"Sign[{base.__name__}]",
+            (cls,),
+            {"base": base, "__module__": cls.__module__},
+        )
 
     @classmethod
     def _base(cls) -> type[Aggregator]:
