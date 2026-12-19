@@ -19,5 +19,6 @@ Modules
    execution
    campaign
    backends
+   events
    configuration
    cli
