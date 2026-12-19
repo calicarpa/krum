@@ -27,6 +27,7 @@ Available Tutorials
    centralised_simulation_walkthrough
    decentralised_simulation_walkthrough
    structured_experiments
+   orchestration_cli
 
 Detailed Tutorials
 ------------------
@@ -76,6 +77,13 @@ Detailed Tutorials
      - Collect metrics with ``Metric`` and ``Orchestrator``, analyse
        with the dataframe library of your choice, run N×M benchmarks that
        skip the runs already recorded.
+
+       See :doc:`/reference/orchestration/index`.
+
+   * - :doc:`orchestration_cli`
+     - The ``krum`` command line: campaigns, ``plan``/``watch``/``logs``/
+       ``retry``/``report``, cache and profile tooling, remote Slurm
+       submission and Jean Zay workflow.
 
        See :doc:`/reference/orchestration/index`.
 

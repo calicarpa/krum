@@ -376,32 +376,58 @@ to the orchestrator to recompute regardless.
 Watching a drain
 ----------------
 
-On an interactive terminal, ``drain()`` draws a live line with the job in
-flight, how many jobs ran, how many were reused, the elapsed time, and an
-estimated time remaining computed from the jobs that actually executed:
+On an interactive terminal wide enough for the interface, ``drain()`` first
+prints the krum wordmark, then pins a live status panel to the bottom while job
+logs scroll above it:
 
 .. code-block:: text
 
-   ⠋ aggregator=MultiKrum · f=1 · seed=9  10 run · 10 cached  0:00:14  ETA 00:02  3.1 job/s
+   ██╗  ██╗██████╗ ██╗   ██╗███╗   ███╗
+   ██║ ██╔╝██╔══██╗██║   ██║████╗ ████║
+   █████╔╝ ██████╔╝██║   ██║██╔████╔██║
+   ██╔═██╗ ██╔══██╗██║   ██║██║╚██╔╝██║
+   ██║  ██╗██║  ██║╚██████╔╝██║ ╚═╝ ██║
+   ╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝ ╚═╝     ╚═╝
+               the Library
+
+   ╭─ Krum · the Library ─────────────────────────────────────────────╮
+   │ sweep · 24 jobs · 10 cached                                      │
+   │ [#########-----------] 12/24 · 5 run · 4 cached · 3 failed       │
+   │ elapsed 14.000 s · ETA 2.000 s · 314.0 ms/job                    │
+   │ ▶ aggregator=MultiKrum · f=1 · seed=9 · 9c438775f143 · 1.200 s   │
+   │ q quit   l logs   e error   p jobs   t timeline   r retry  c copy ? help │
+   ╰──────────────────────────────────────────────────────────────────╯
+
+The panel shows the current job, counters, progress bar, elapsed time, ETA
+computed from the jobs that actually executed, and average time per job. Job
+prints are forwarded above the panel instead of breaking it. Single-key
+shortcuts browse the drain while it runs: ``q`` stops after the current job,
+``l`` shows the captured log history, ``p`` lists the jobs and their states,
+``t`` opens the timeline and details of the current or last job, ``e`` shows
+the last error, ``r`` retries the failed job when the drain stops on a failure,
+``c`` and ``C`` copy the failure as Markdown or JSON, and ``?`` toggles the
+shortcut help.
 
 When the drain ends it prints a summary table:
 
 .. code-block:: text
 
    Sweep complete
-   ┌────────────┬─────────────┐
-   │ Run        │          10 │
-   │ Cached     │          10 │
-   │ Failed     │           0 │
-   │ Elapsed    │       00:14 │
-   │ Throughput │  1.4 job/s  │
-   └────────────┴─────────────┘
+   ┌────────────┬──────────────┐
+   │ Run        │           10 │
+   │ Cached     │           10 │
+   │ Failed     │            0 │
+   │ Elapsed    │     14.000 s │
+   │ ETA        │      2.000 s │
+   │ Throughput │ 314.0 ms/job │
+   └────────────┴──────────────┘
 
 ``Rerun`` is listed when a job is retried after a failed attempt. A drain is
 fail-fast, so the job that raises stops it, and the console then names that job
 before printing the summary — its full key, the parameters it ran with, the
-folder holding its traceback, and the traceback itself, with the final
-exception line highlighted:
+folder holding its traceback (clickable in terminals that support links), and
+the traceback itself with earlier frames folded and the final exception line
+highlighted:
 
 .. code-block:: text
 
@@ -411,25 +437,29 @@ exception line highlighted:
    │ params  seed=62 · work=0.12 · marker=/tmp/fail-once               │
    │                                                                   │
    │ Traceback (most recent call last):                                │
+   │   ... 8 earlier frames folded                                     │
    │   File "sweep.py", line 38, in flaky_job                          │
    │     raise RuntimeError("transient failure, retry this job")       │
    │ RuntimeError: transient failure, retry this job                   │
    ╰───────────────────────────────────────────────────────────────────╯
 
-The same details are in the message of the :class:`~krum.orchestration.RunFailed`
-that ``drain()`` raises, so a headless run leaves them in its logs.
+In an interactive terminal the drain waits on that panel so ``r`` can retry
+the failed job or ``q`` can quit. The same details are in the message of the
+:class:`~krum.orchestration.RunFailed` that ``drain()`` raises, so a headless
+run leaves them in its logs.
 
-The table's layout comes from ``rich``, which the ``experiments`` extra
-installs; without it the display falls back to a plain single line with the
-same counts. Both are silent when standard error is not a terminal, so a
-redirected sweep gets no escape codes in its logs, and ``progress=False`` turns
-them off entirely:
+The interactive panel comes from ``rich``, which ships with krum and is
+imported only when a drain needs it. On a narrow terminal, in CI, or when
+``KRUM_NO_TUI=1`` / ``KRUM_TUI=plain`` is set, the display falls back to a plain
+single line with the same counters and timing. Both are silent
+when standard error is not a terminal, so a redirected sweep gets no escape
+codes in its logs, and ``progress=False`` turns them off entirely:
 
 .. code-block:: python
 
    orchestrator = Orchestrator(..., progress=False)
 
-Passing a stream instead of ``True`` draws there whatever it is, which is how a
+Passing a stream instead of ``True`` draws the plain line there, which is how a
 sweep is watched from a file, a socket, or a notebook cell:
 
 .. code-block:: python
@@ -449,11 +479,108 @@ queued:
    orchestrator = Orchestrator(..., progress=NullProgress())
 
 The renderer is chosen once per drain: no stream means
-:class:`~krum.orchestration.progress.NullProgress`, a stream with ``rich``
-importable means
-:class:`~krum.orchestration.progress.RichProgress`, and a stream without it
-means :class:`~krum.orchestration.progress.PlainProgress`. The number of jobs
-that will actually run is only counted when something is going to draw it.
+:class:`~krum.orchestration.progress.NullProgress`, an interactive terminal
+wide enough for the panel means
+:class:`~krum.orchestration.progress.RichProgress`, and anything else means
+:class:`~krum.orchestration.progress.PlainProgress`. The number of jobs that
+will actually run is only counted when something is going to draw it.
+
+Campaigns
+---------
+
+To run several independent experiments with one shared campaign display, write
+a declaration file whose ``campaign()`` function returns a
+:class:`~krum.orchestration.Campaign`. Each experiment's builder returns its
+own independent orchestrator with jobs already enqueued and must not drain it;
+its optional ``finalize`` callback runs only after the whole experiment
+succeeded:
+
+.. code-block:: python
+
+   from krum.orchestration import Campaign, Experiment, Phase
+
+   def campaign() -> Campaign:
+       return Campaign(
+           title="geogossip",
+           root="results/campaigns",
+           phases=[
+               Phase("theory", [Experiment("e1 exactness", build=build_e1, finalize=finalize_e1)]),
+               Phase("applied", [Experiment("e7 fedfusion", build=build_e7, finalize=finalize_e7)]),
+           ],
+       )
+
+Then run it locally with the shared panel, filters and event log:
+
+.. code-block:: bash
+
+   krum run experiments/experiment.py --phase theory
+   krum run experiments/experiment.py --experiment "e1 exactness" --no-tui
+
+Each campaign writes ``manifest.json`` and append-only JSONL events under
+``<root>/<campaign-id>/events``. Those events are the contract used by the
+shared display and are designed to feed future ``krum watch`` and Slurm
+backends without changing experiment code.
+
+Profiles in ``krum.toml`` / ``profile.toml`` (or JSON, and YAML with PyYAML)
+select a backend and site settings. The local backend supports cooperative
+control from another terminal:
+
+.. code-block:: bash
+
+   krum run experiments/experiment.py --profile jean-zay
+
+   krum status <campaign-id> --json
+   krum pause <campaign-id>
+   krum resume <campaign-id>
+   krum cancel <campaign-id>
+   krum cancel <campaign-id> --force
+
+Pause and cancel are checked before each job, so the currently running job
+always finishes; completed jobs stay cached. A profile's ``backend`` key can
+name ``local`` now or a future/registered backend implemented through the
+``krum.backends`` entry point group.
+
+Observation and planning commands use the persisted campaign events:
+
+.. code-block:: bash
+
+   krum plan experiments/experiment.py --phase theory --verbose
+   krum watch <campaign-id>
+   krum logs <campaign-id> --experiment "e1 exactness" --follow
+   krum retry <campaign-id>
+   krum report <campaign-id> --format md|json|html --output report.md
+
+``krum plan`` performs the same cache decisions as a real run without
+executing anything and reports miss reasons and duration estimates from
+history. ``krum watch`` replays or follows a campaign read-only (``q`` only
+detaches). Every run also writes ``summary.json`` next to its events, and
+``--summary-json`` prints a machine-readable report for scripts and agents.
+
+Remote backends use the generic submission contract. Slurm is implemented
+first through a profile selecting ``backend = "slurm"``:
+
+.. code-block:: bash
+
+   krum submit experiments/experiment.py --profile jean-zay --dry-run
+   krum submit experiments/experiment.py --profile jean-zay --detach
+   krum status <campaign-id> --profile jean-zay
+   krum pause|resume|cancel <campaign-id> --profile jean-zay
+
+``submit`` writes one ``sbatch`` script per experiment in
+``<campaign>/slurm``, orders phases with ``afterok`` dependencies, adds a
+finalizer job and attaches ``watch`` unless ``--detach`` is given. Compute jobs run ``python -m krum.orchestration.worker`` and write the same
+JSONL events on shared storage. ``--dry-run`` generates inspectable scripts
+without calling the scheduler.
+
+Existing ``Metric.push`` calls automatically feed live ``job_progress``
+events and a compact ``metric=value @ step`` readout in the panel, both inline
+and through subprocess/Slurm workers. ``krum run/retry --keep-going`` (or the
+interactive ``s`` key while waiting on a failure) skips a failed experiment
+and continues the others; attempt numbers appear in events and reports.
+Workers also write ``heartbeats/<phase>--<experiment>.json`` and Slurm
+``status`` falls back to ``sacct`` for terminal states such as ``TIMEOUT`` or
+``OUT_OF_MEMORY``. ``krum retry`` on a Slurm campaign resubmits only
+experiments that did not reach ``done``.
 
 Systematic benchmark
 --------------------
