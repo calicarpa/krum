@@ -118,7 +118,7 @@ new API: existing simulations that push metrics get live progress for free.
   and Slurm retry.
 
 Next possible work: attempt-history UI view, sub-job sharding/multi-host
-transport, parallel experiment scheduling and event retention policy.
+transport and parallel experiment scheduling.
 
 ## Addendum: parallel tournament TUI and worker context
 
@@ -140,3 +140,8 @@ The TUI status panel shows `N running` with the focused job's own metric;
 the jobs view has a `where` column (host/GPU); the timeline shows scope and
 Slurm/GPU details. Multi-GPU inside one experiment still needs a distributed
 launcher and rank-aware worker, which is separate future work.
+
+Log events are routed to bounded `<name>.logs.jsonl` files with automatic
+rotation (10 MiB per file, 3 archives); status/control events stay in the
+unrotated JSONL stream, and `watch` tails files by inode so rotation preserves
+offsets without duplicates or drops.

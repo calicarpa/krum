@@ -7,6 +7,12 @@ documents. Events are written per experiment under
 events under ``events/campaign.jsonl``. All files are merged by wall-clock
 ``timestamp`` when read.
 
+Chatty ``log`` events are written to sibling ``<name>.logs.jsonl`` files that
+rotate automatically at 10 MiB, keeping the newest three archives
+(``<name>.logs.1.jsonl`` through ``.3.jsonl``). Control/status events never
+rotate, so reports, watch replay and attempt history stay intact; ``watch``
+and ``logs`` read the active log file and retained archives transparently.
+
 Event envelope
 --------------
 

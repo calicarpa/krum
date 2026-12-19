@@ -115,22 +115,83 @@ class EventSink(Protocol):
 
 
 class JsonlEventSink:
-    """Append events as one JSON object per line to a file."""
+    """Append events as JSONL, rotating chatty ``log`` events in bounded files."""
 
-    def __init__(self, path: Path | str) -> None:
-        """Open the event file, creating its parent directory."""
+    def __init__(
+        self,
+        path: Path | str,
+        *,
+        log_max_bytes: int = 10 * 1024 * 1024,
+        log_backups: int = 3,
+    ) -> None:
+        """Open the event file, creating its parent directory.
+
+        ``log`` events are written to a sibling ``<name>.logs.jsonl`` file that
+        is rotated once it exceeds ``log_max_bytes``; at most ``log_backups``
+        older log segments are kept. Control events stay in ``path`` and are
+        never rotated.
+        """
         self.path = Path(path)
+        self.log_path = self.path.with_name(f"{self.path.stem}.logs.jsonl")
+        self._log_max_bytes = max(0, int(log_max_bytes))
+        self._log_backups = max(0, int(log_backups))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._handle = self.path.open("a", encoding="utf-8")
+        self._log_handle: Any = None
+        self._log_size = 0
+
+    def _log_archive(self, index: int) -> Path:
+        """Return the archive path for one retained log segment."""
+        return self.log_path.with_name(f"{self.log_path.stem}.{index}.jsonl")
+
+    def _open_log(self) -> None:
+        try:
+            self._log_size = self.log_path.stat().st_size
+        except OSError:
+            self._log_size = 0
+        self._log_handle = self.log_path.open("a", encoding="utf-8")
+
+    def _rotate_logs(self) -> None:
+        if self._log_handle is not None:
+            self._log_handle.close()
+            self._log_handle = None
+        if self._log_backups > 0:
+            self._log_archive(self._log_backups).unlink(missing_ok=True)
+            for index in range(self._log_backups - 1, 0, -1):
+                source = self._log_archive(index)
+                if source.exists():
+                    os.replace(source, self._log_archive(index + 1))
+            if self.log_path.exists():
+                os.replace(self.log_path, self._log_archive(1))
+        else:
+            self.log_path.unlink(missing_ok=True)
+        self._open_log()
+
+    def _emit_log(self, line: str) -> None:
+        if self._log_handle is None:
+            self._open_log()
+        encoded_size = len(line.encode("utf-8"))
+        if self._log_max_bytes > 0 and self._log_size > 0 and self._log_size + encoded_size > self._log_max_bytes:
+            self._rotate_logs()
+        self._log_handle.write(line)
+        self._log_handle.flush()
+        self._log_size += encoded_size
 
     def emit(self, event: CampaignEvent) -> None:
         """Append one event and flush so watchers can tail the file."""
-        self._handle.write(event.to_json() + "\n")
-        self._handle.flush()
+        line = event.to_json() + "\n"
+        if event.kind == "log":
+            self._emit_log(line)
+        else:
+            self._handle.write(line)
+            self._handle.flush()
 
     def close(self) -> None:
-        """Close the underlying file."""
+        """Close the underlying files."""
         self._handle.close()
+        if self._log_handle is not None:
+            self._log_handle.close()
+            self._log_handle = None
 
     def __repr__(self) -> str:
         """Render the sink with its path."""

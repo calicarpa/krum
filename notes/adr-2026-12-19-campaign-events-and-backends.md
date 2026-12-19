@@ -383,8 +383,7 @@ Not yet implemented (next slices):
 - `--keep-going`/skip-failed and attempt history;
 - automatic intra-job metric progress (including subprocess IPC);
 - live UI tests with pseudo-terminals;
-- campaign-level parallel experiment scheduling and multi-host transport;
-- event retention/rotation policy for very chatty jobs.
+- campaign-level parallel experiment scheduling and multi-host transport.
 
 Known limits to keep in mind:
 
@@ -392,4 +391,5 @@ Known limits to keep in mind:
   child descriptors) are not captured as log events yet;
 - global ETA uses the planned run count from the initial `plan()`; retry
   attempts may make it slightly optimistic;
-- event stores are append-only and currently unbounded per campaign.
+- control event stores are append-only; chatty `log` events rotate
+  automatically into bounded per-file archives (10 MiB, 3 backups).

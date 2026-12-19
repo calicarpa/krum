@@ -106,6 +106,8 @@ Under ``<campaign-root>/<campaign-id>/``:
   selected phases/experiments, jobs/runs counts, stores and metadata;
 - ``events/campaign.jsonl`` and ``events/<phase>--<experiment>.jsonl``:
   append-only event stream;
+- ``events/<name>.logs.jsonl`` and numbered ``.logs.N.jsonl`` archives:
+  automatically bounded rotation for chatty log events (10 MiB, 3 archives);
 - ``state.json``: latest controller/control snapshot;
 - ``summary.json``: machine-readable final summary;
 - ``slurm/`` and ``logs/`` for Slurm submissions;

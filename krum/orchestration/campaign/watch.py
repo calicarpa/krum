@@ -24,24 +24,32 @@ class EventTailer:
     def __init__(self, events_dir: Path | str) -> None:
         """Bind to one campaign's events directory."""
         self.events_dir = Path(events_dir)
-        self._offsets: dict[str, int] = {}
+        self._offsets: dict[tuple[int, int], int] = {}
 
     def poll(self) -> list[CampaignEvent]:
         """Return events appended since the previous poll, merged by timestamp."""
         if not self.events_dir.is_dir():
             return []
         events: list[CampaignEvent] = []
+        seen: set[tuple[int, int]] = set()
         for path in sorted(self.events_dir.glob("*.jsonl")):
-            offset = self._offsets.get(path.name, 0)
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            identity = (stat.st_dev, stat.st_ino)
+            seen.add(identity)
+            offset = self._offsets.get(identity, 0)
             new_offset, lines = read_complete_lines(path, offset)
             if new_offset == offset and not lines:
                 continue
-            self._offsets[path.name] = new_offset
+            self._offsets[identity] = new_offset
             for line in lines:
                 try:
                     events.append(CampaignEvent.from_json(line))
                 except (json.JSONDecodeError, KeyError, TypeError, ValueError):
                     continue
+        self._offsets = {identity: offset for identity, offset in self._offsets.items() if identity in seen}
         events.sort(key=lambda event: event.timestamp)
         return events
 
