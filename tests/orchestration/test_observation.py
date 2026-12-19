@@ -391,10 +391,16 @@ class ObservationCliTest(unittest.TestCase):
             text = output.getvalue()
             for snippet in expected:
                 self.assertIn(snippet, text)
-        with self.assertRaises(SystemExit) as caught:
-            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-                main(["not-a-command"])
-        self.assertEqual(caught.exception.code, 2)
+        error = io.StringIO()
+        with contextlib.redirect_stderr(error):
+            self.assertEqual(main(["not-a-command"]), 2)
+        self.assertIn("Unknown command", error.getvalue())
+        self.assertIn("✗ Error · krum", error.getvalue())
+        missing = io.StringIO()
+        with contextlib.redirect_stderr(missing):
+            self.assertEqual(main(["cache", "clean"]), 2)
+        self.assertIn("Missing required argument(s): campaign_id", missing.getvalue())
+        self.assertIn("krum cache clean --help", missing.getvalue())
 
     def test_watch_follow_reads_live_events(self) -> None:
         """The event tailer handles appended chunks and incomplete lines."""

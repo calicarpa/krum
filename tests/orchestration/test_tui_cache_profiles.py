@@ -533,6 +533,8 @@ class CacheCliTest(unittest.TestCase):
             code = main(["cache", "clean", "c1", "--root", str(self.campaigns)])
         self.assertEqual(code, 2)
         self.assertIn("requires at least one", error.getvalue())
+        self.assertIn("--stale --dry-run", error.getvalue())
+        self.assertIn("✗ Error · krum cache clean", error.getvalue())
 
     def test_profiles_cli_and_doctor(self) -> None:
         """Profiles list/show and doctor report configuration status."""

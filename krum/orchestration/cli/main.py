@@ -9,7 +9,7 @@ import os
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from krum import __version__
 
@@ -17,7 +17,7 @@ from ..backends import CampaignHandle, get_backend
 from ..campaign import Campaign, Phase
 from ..campaign.cache import campaign_cache_entries, clean_cache, current_keys_from_campaign
 from ..campaign.loader import load_campaign
-from ..campaign.plan import build_plan, plan_to_dict, render_plan
+from ..campaign.plan import build_plan, plan_to_dict
 from ..campaign.report import build_report, render_html, render_markdown, report_json
 from ..campaign.submit import submit_campaign
 from ..campaign.watch import iter_campaign_logs, watch_campaign
@@ -67,6 +67,177 @@ def _add_log_stream_options(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--follow", "-f", action="store_true", help="keep following until campaign_finished")
     parser.add_argument("--no-prefix", action="store_true", help="omit the [phase/experiment] line prefix")
+
+
+class _CliUsageError(Exception):
+    """An argparse usage error carrying the failing command path."""
+
+    def __init__(self, prog: str, message: str) -> None:
+        super().__init__(message)
+        self.prog = prog
+        self.message = message
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    """ArgumentParser that raises a styled, friendly CLI error instead of exiting."""
+
+    def error(self, message: str) -> NoReturn:
+        raise _CliUsageError(self.prog, message)
+
+
+def _friendly_usage_message(message: str) -> str:
+    """Translate common argparse messages into plain user-facing wording."""
+    text = message.strip()
+    required = "the following arguments are required: "
+    if required in text:
+        return f"Missing required argument(s): {text.split(required, 1)[1]}"
+    unknown = "unrecognized arguments: "
+    if text.startswith(unknown):
+        return f"Unknown argument(s): {text[len(unknown) :]}"
+    expected = ": expected one argument"
+    if text.startswith("argument ") and expected in text:
+        option = text.split(expected, 1)[0].removeprefix("argument ")
+        return f"Option {option} requires a value"
+    if "invalid choice:" in text:
+        before, after = text.split("invalid choice:", 1)
+        subject = before.removeprefix("argument ").rstrip(": ").strip()
+        if subject.upper() == "COMMAND":
+            return f"Unknown command: {after.strip()}"
+        return f"Unknown value for {subject}: {after.strip()}"
+    return text
+
+
+def _format_plan_seconds(seconds: float | None) -> str:
+    """Format a plan duration compactly."""
+    if seconds is None:
+        return "unknown"
+    if seconds < 60:
+        return f"{seconds:.2f} s"
+    minutes, rest = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{int(minutes)}m {rest:04.1f}s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{int(hours)}h {int(minutes):02d}m {rest:02.0f}s"
+
+
+def _print_plan_table(plan: Any, *, verbose: bool) -> None:
+    """Render a dry-run campaign plan as Rich tables."""
+    from rich.console import Console
+    from rich.text import Text
+
+    console = Console()
+    table = _new_table(f"Campaign plan · {plan.title}", expand=True)
+    table.add_column("phase", no_wrap=True, overflow="ellipsis")
+    table.add_column("experiment", no_wrap=True, overflow="ellipsis")
+    table.add_column("jobs", justify="right", no_wrap=True)
+    table.add_column("to run", justify="right", no_wrap=True)
+    table.add_column("cached", justify="right", no_wrap=True)
+    table.add_column("estimate", justify="right", no_wrap=True)
+    table.add_column("reasons", overflow="ellipsis", ratio=1)
+    for phase_name, experiments in plan.phases:
+        for item in experiments:
+            reasons = " · ".join(f"{reason} ({count})" for reason, count in sorted(item.reasons.items()))
+            table.add_row(
+                str(phase_name),
+                str(item.experiment),
+                str(item.total_jobs),
+                Text(str(item.runs), style="cyan" if item.runs else "dim"),
+                str(item.cached),
+                _format_plan_seconds(item.estimated_seconds),
+                Text(reasons or "—", style="" if reasons else "dim"),
+            )
+    console.print(table)
+    if verbose:
+        decisions = _new_table("Decisions", expand=True)
+        decisions.add_column("phase", no_wrap=True, overflow="ellipsis")
+        decisions.add_column("experiment", no_wrap=True, overflow="ellipsis")
+        decisions.add_column("action", no_wrap=True)
+        decisions.add_column("key", no_wrap=True)
+        decisions.add_column("reasons", overflow="ellipsis", ratio=1)
+        for phase_name, experiments in plan.phases:
+            for item in experiments:
+                for decision in item.decisions:
+                    reasons = "; ".join(getattr(decision, "reasons", ())) or "—"
+                    action = str(getattr(decision, "action", decision))
+                    decisions.add_row(
+                        str(phase_name),
+                        str(item.experiment),
+                        Text(action, style="cyan" if action == "run" else "dim"),
+                        str(getattr(decision, "key", ""))[:16],
+                        Text(reasons, style="dim" if reasons == "—" else ""),
+                    )
+        console.print(decisions)
+    console.print(
+        f"[bold]Total:[/] {plan.total_jobs} jobs · {plan.runs} to run · "
+        f"{plan.cached} cached · estimate {_format_plan_seconds(plan.estimated_seconds)}"
+    )
+
+
+def _print_campaign_result(result: Any) -> None:
+    """Render the end-of-run campaign result as a Rich table."""
+    from rich.console import Console
+    from rich.text import Text
+
+    table = _new_table(f"Campaign {result.campaign_id} · {result.status} · {result.seconds:.3f} s", expand=True)
+    table.add_column("status", no_wrap=True)
+    table.add_column("phase / experiment", no_wrap=True, overflow="ellipsis")
+    table.add_column("time", justify="right", no_wrap=True)
+    table.add_column("detail", overflow="fold", ratio=1)
+    for stage in result.stages:
+        detail = "—"
+        if stage.summary is not None:
+            detail = str(stage.summary)
+        if stage.error:
+            detail = str(stage.error).splitlines()[0]
+        table.add_row(
+            _status_cell(stage.status),
+            f"{stage.phase}/{stage.experiment}",
+            f"{stage.seconds:.3f} s",
+            Text(detail),
+        )
+    Console().print(table)
+
+
+def _print_error(title: str, message: str, *, hint: str | None = None) -> None:
+    """Print a consistent error panel to stderr."""
+    from rich.console import Console, Group
+    from rich.panel import Panel
+    from rich.text import Text
+
+    lines = [Text(message)]
+    if hint:
+        lines.extend([Text(""), Text(hint, style="dim")])
+    panel = Panel(
+        Group(*lines),
+        title=f"[bold red]✗ Error[/] · {title}",
+        title_align="left",
+        border_style="red",
+        padding=(0, 1),
+    )
+    Console(file=sys.stderr).print(panel)
+
+
+def _command_path(args: argparse.Namespace) -> str:
+    """Build the invoked command path for headers and help hints."""
+    parts = ["krum", str(getattr(args, "command", ""))]
+    dest = {"campaign": "campaign_command", "cache": "cache_command", "profiles": "profiles_command"}.get(parts[1])
+    if dest and getattr(args, dest, None):
+        parts.append(str(getattr(args, dest)))
+    return " ".join(part for part in parts if part)
+
+
+def _error_hint(command: str, message: str) -> str:
+    """Return a short actionable hint for a command error."""
+    if "cache clean requires at least one" in message:
+        return (
+            "Choose --older-than, --phase, --experiment or --stale.\n"
+            "Example: krum cache clean <campaign-id> --stale --dry-run"
+        )
+    if "not found" in message and "campaign" in message:
+        return "List available campaigns with `krum campaign list` (add --root if needed)."
+    if "unknown profile" in message:
+        return "List profiles with `krum profiles list`; inspect one with `krum profiles show NAME`."
+    return f"Run `{command} --help` for usage and examples."
 
 
 class _HelpFormatter(argparse.RawDescriptionHelpFormatter):
@@ -128,7 +299,7 @@ def _subparser_for(parser: argparse.ArgumentParser, name: str) -> argparse.Argum
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _ArgumentParser(
         prog="krum",
         description=(
             "Run, observe and control krum campaigns of independent experiments.\n\n"
@@ -155,7 +326,9 @@ def _parser() -> argparse.ArgumentParser:
         formatter_class=_HelpFormatter,
     )
     _style_parser(parser)
-    subcommands = parser.add_subparsers(dest="command", title="COMMANDS", metavar="COMMAND")
+    subcommands = parser.add_subparsers(
+        dest="command", title="COMMANDS", metavar="COMMAND", parser_class=_ArgumentParser
+    )
 
     run = _add_parser(
         subcommands,
@@ -328,7 +501,9 @@ def _parser() -> argparse.ArgumentParser:
             "krum campaign list --root results/campaigns --json",
         ),
     )
-    campaign_sub = campaign.add_subparsers(dest="campaign_command", title="COMMANDS", metavar="SUBCOMMAND")
+    campaign_sub = campaign.add_subparsers(
+        dest="campaign_command", title="COMMANDS", metavar="SUBCOMMAND", parser_class=_ArgumentParser
+    )
     campaign_list = _add_parser(
         campaign_sub,
         "list",
@@ -399,7 +574,9 @@ def _parser() -> argparse.ArgumentParser:
             "krum cache clean study-1 --stale --dry-run",
         ),
     )
-    cache_sub = cache.add_subparsers(dest="cache_command", title="COMMANDS", metavar="SUBCOMMAND")
+    cache_sub = cache.add_subparsers(
+        dest="cache_command", title="COMMANDS", metavar="SUBCOMMAND", parser_class=_ArgumentParser
+    )
     cache_list = _add_parser(
         cache_sub,
         "list",
@@ -471,7 +648,9 @@ def _parser() -> argparse.ArgumentParser:
             "krum profiles show jean-zay --config ./krum.toml",
         ),
     )
-    profiles_sub = profiles.add_subparsers(dest="profiles_command", title="COMMANDS", metavar="SUBCOMMAND")
+    profiles_sub = profiles.add_subparsers(
+        dest="profiles_command", title="COMMANDS", metavar="SUBCOMMAND", parser_class=_ArgumentParser
+    )
     profiles_list = _add_parser(
         profiles_sub,
         "list",
@@ -806,7 +985,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if args.summary_json:
         print(report_json(build_report(result.directory)))
     else:
-        print(result.report())
+        _print_campaign_result(result)
     if args.bell:
         sys.stderr.write("\a")
         sys.stderr.flush()
@@ -821,7 +1000,7 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     if args.as_json:
         print(json.dumps(plan_to_dict(plan), indent=2, default=str))
     else:
-        print(render_plan(plan, verbose=args.verbose))
+        _print_plan_table(plan, verbose=args.verbose)
     return 0
 
 
@@ -998,7 +1177,7 @@ def _cmd_retry(args: argparse.Namespace) -> int:
     if args.summary_json:
         print(report_json(build_report(result.directory)))
     else:
-        print(result.report())
+        _print_campaign_result(result)
     if args.bell:
         sys.stderr.write("\a")
         sys.stderr.flush()
@@ -1312,10 +1491,15 @@ def _cmd_cache(args: argparse.Namespace) -> int:
         stale_keys=stale,
         dry_run=args.dry_run,
     )
-    action = "would remove" if args.dry_run else "removed"
-    print(f"{action} {len(selected)} cached job(s) ({removed_bytes / 1024 / 1024:.2f} MB)")
+    from rich.console import Console
+
     if args.dry_run:
+        Console().print(
+            f"[yellow]… would remove {len(selected)} cached job(s) ({removed_bytes / 1024 / 1024:.2f} MB)[/]"
+        )
         _print_cache_table(selected, title=f"Cache removal preview · {handle.campaign_id}")
+    else:
+        Console().print(f"[green]✓ removed {len(selected)} cached job(s) ({removed_bytes / 1024 / 1024:.2f} MB)[/]")
     return 0
 
 
@@ -1479,7 +1663,15 @@ def _cmd_control(args: argparse.Namespace) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse arguments and run or control the requested campaign."""
     parser = _parser()
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except _CliUsageError as error:
+        _print_error(
+            error.prog,
+            _friendly_usage_message(error.message),
+            hint=f"Run `{error.prog} --help` for usage and examples.",
+        )
+        return 2
     if args.command is None:
         parser.print_help()
         return 0
@@ -1513,7 +1705,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(str(failure), file=sys.stderr)
         return 1
     except (FileNotFoundError, ImportError, ValueError, OSError) as error:
-        print(f"krum {args.command}: {error}", file=sys.stderr)
+        command = _command_path(args)
+        _print_error(command, str(error), hint=_error_hint(command, str(error)))
         return 2
 
 
