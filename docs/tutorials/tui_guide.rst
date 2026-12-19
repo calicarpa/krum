@@ -12,7 +12,9 @@ Layout
 On a wide terminal, the panel uses the alternate screen (full height):
 
 - top/main area: recent logs in status view, or the active detail view;
-- bottom: pinned status panel with campaign title, Rich progress bar,
+- bottom: pinned status panel with the Krum mark, installed version, current
+  state (``starting``, ``running``, ``paused``, ``failed``, ``stopping`` or
+  ``done``), campaign title, Rich progress bar,
   counters, elapsed/ETA/seconds-per-job, current job, latest metric, notice
   and shortcut footer.
 

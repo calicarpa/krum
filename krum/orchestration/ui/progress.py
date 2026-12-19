@@ -28,6 +28,8 @@ from pathlib import Path
 from time import perf_counter
 from typing import Any, Protocol, TextIO, runtime_checkable
 
+from krum import __version__
+
 __all__ = [
     "Failure",
     "NullProgress",
@@ -48,8 +50,11 @@ _BANNER_LOGO = (
     "██║  ██╗██║  ██║╚██████╔╝██║ ╚═╝ ██║",
     "╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝ ╚═╝     ╚═╝",
 )
+_TUI_MARK = "◈"
 _BANNER_WIDTH = max(len(line) for line in _BANNER_LOGO)
-_BANNER = tuple("    " + line for line in _BANNER_LOGO) + ("    " + "the Library".center(_BANNER_WIDTH).rstrip(),)
+_BANNER = tuple("    " + line for line in _BANNER_LOGO) + (
+    "    " + f"the Library · v{__version__}".center(_BANNER_WIDTH).rstrip(),
+)
 _TUI_MIN_WIDTH = 60
 
 
@@ -1114,6 +1119,22 @@ class RichProgress(_Tracker):
             lines.append(current)
         return lines or [""]
 
+    def _state(self) -> str:
+        """Current panel state word such as starting, running, paused or failed."""
+        if self._waiting_failure:
+            return "failed"
+        if self._quit or (self._control is not None and self._control.cancel_requested()):
+            return "stopping"
+        if self._manual_paused or (self._control is not None and self._control.pause_requested()):
+            return "paused"
+        if self.failure is not None and not self.running_jobs() and self.failed:
+            return "failed"
+        if self.total > 0 and self.completed >= self.total:
+            return "done"
+        if not self.jobs and self.completed == 0:
+            return "starting"
+        return "running"
+
     def _footer_height(self) -> int:
         """Number of terminal rows occupied by the pinned status panel."""
         return 6 + (1 if self._notice else 0) + len(self._shortcut_lines())
@@ -1126,6 +1147,15 @@ class RichProgress(_Tracker):
         from rich.table import Table
         from rich.text import Text
 
+        state = self._state()
+        state_style = {
+            "starting": "yellow",
+            "running": "cyan",
+            "paused": "yellow",
+            "failed": "red",
+            "stopping": "yellow",
+            "done": "green",
+        }.get(state, "cyan")
         bar_width = max(12, min(40, shutil.get_terminal_size(fallback=(80, 24)).columns // 3))
         progress = Table.grid(padding=(0, 1))
         progress.add_column(no_wrap=True)
@@ -1186,7 +1216,7 @@ class RichProgress(_Tracker):
             lines.append(Text(shortcut_line, style="dim", no_wrap=True, overflow="ellipsis"))
         return Panel(
             Group(*lines),
-            title="[bold cyan]Krum[/] · the Library",
+            title=f"[bold cyan]{_TUI_MARK} Krum[/] {__version__} · [{state_style}]{state}[/]",
             title_align="left",
             border_style="cyan",
             padding=(0, 1),
@@ -1444,8 +1474,8 @@ class RichProgress(_Tracker):
 
         parts: list[Any] = [
             Text.assemble(
-                ("Krum", "bold cyan"),
-                " · the Library · ",
+                (f"{_TUI_MARK} Krum", "bold cyan"),
+                f" {__version__} · the Library · ",
                 (self.heading, "bold"),
             )
         ]

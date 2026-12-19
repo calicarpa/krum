@@ -9,10 +9,11 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
+from krum import __version__
 from krum.orchestration import Campaign, Experiment, Metric, Orchestrator, Phase
 from krum.orchestration.cli import main
 from krum.orchestration.plan import build_plan
-from krum.orchestration.progress import PlainProgress, RichProgress
+from krum.orchestration.progress import Failure, PlainProgress, RichProgress
 
 
 class FakeTTY(io.StringIO):
@@ -240,6 +241,37 @@ class TuiControlsTest(unittest.TestCase):
         self.assertEqual(by_key["ka"].seconds, 0.9)
         self.assertEqual(by_key["ka"].last_metric, ("loss", 1, 0.5))
         self.assertEqual(by_key["kb"].last_metric, ("loss", 1, 0.25))
+
+    def test_status_panel_shows_logo_version_and_state(self) -> None:
+        """The pinned panel shows the Krum mark, version and lifecycle state."""
+        from rich.console import Console
+
+        with unittest.mock.patch.dict(
+            os.environ, {"CI": "", "KRUM_NO_TUI": "", "KRUM_TUI": "", "TERM": "xterm-256color", "TTY_COMPATIBLE": "1"}
+        ):
+            progress = RichProgress(1, 1, stream=FakeTTY())
+
+            def rendered() -> str:
+                output = io.StringIO()
+                Console(file=output, width=140).print(progress._status_panel())
+                return output.getvalue()
+
+            text = rendered()
+            self.assertIn("◈ Krum", text)
+            self.assertIn(__version__, text)
+            self.assertIn("starting", text)
+            progress.mark_running("k1", "seed=1")
+            self.assertIn("running", rendered())
+            progress._on_key(" ")
+            self.assertIn("paused", rendered())
+            progress._on_key(" ")
+            progress.fail(Failure("k1", {"seed": 1}, "RuntimeError: boom"))
+            self.assertIn("failed", rendered())
+            progress.retry_job("k1")
+            self.assertIn("running", rendered())
+            progress.advance(ran=True, duration=0.1, description="seed=1", key="k1")
+            self.assertIn("done", rendered())
+            progress.close()
 
     def test_plain_progress_honours_no_color(self) -> None:
         """The plain fallback emits no ANSI colors under NO_COLOR."""

@@ -391,11 +391,11 @@ with the Rich progress bar and commands stays pinned at the bottom:
 .. code-block:: text
 
    ┌──────────────────────────────────────────────────────────────────────┐
-   │ Krum · the Library · my_campaign                                     │
+   │ ◈ Krum 0.10.1 · the Library · my_campaign                            │
    │   running seed=1                                                     │
    │   loss=0.42 @ 30                                                     │
    │                                                                      │
-   │ ╭─ Krum · the Library ─────────────────────────────────────────────╮ │
+   │ ╭─ ◈ Krum 0.10.1 · running ─────────────────────────────────────────╮ │
    │ │ my_campaign · 24 jobs · 10 cached                                 │ │
    │ │ ━━━━━━━━━━━━━━━━━━━━━━━━━ 12/24 · 5 run · 4 cached · 3 failed     │ │
    │ │ elapsed 14.000 s · ETA 2.000 s · 314.0 ms/job                     │ │
@@ -408,7 +408,9 @@ with the Rich progress bar and commands stays pinned at the bottom:
 The panel shows the current phase/experiment/job, counters, Rich progress
 bar, elapsed time, ETA computed from jobs that actually executed, average time
 per job, and the latest metric pushed through
-:meth:`~krum.orchestration.core.metrics.Metric.push`. Existing
+:meth:`~krum.orchestration.core.metrics.Metric.push`. Its title also shows the
+Krum mark, installed version and current state (``starting``, ``running``,
+``paused``, ``failed``, ``stopping`` or ``done``). Existing
 metric pushes feed ``job_progress`` events automatically (inline and through
 subprocess workers); no extra progress API is required. The terminal tab title
 also shows ``Krum · phase · experiment · i/N``.

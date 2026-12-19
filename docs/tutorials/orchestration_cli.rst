@@ -143,11 +143,12 @@ required in experiment code.
 .. code-block:: text
 
    ┌──────────────────────────────────────────────────────────────────────┐
-   │ Krum · the Library · my-study                                        │
+   │ ◈ Krum 0.10.1 · the Library · my-study                               │
    │   running seed=1                                                     │
    │   loss=0.42 @ 30                                                     │
    │                                                                      │
    ├──────────────────────────────────────────────────────────────────────┤
+   │ ◈ Krum 0.10.1 · running                                              │
    │ sweep · 6 jobs · 0 cached                                            │
    │ ━━━━━━━━━━━━━━━━━━━━━━ 3/6 · 3 run · 1 cached                       │
    │ elapsed 14.000 s · ETA 2.000 s · 314.0 ms/job                        │
