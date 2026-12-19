@@ -29,38 +29,112 @@ __all__ = ["load_campaign", "main"]
 
 def _add_campaign_config_options(parser: argparse.ArgumentParser) -> None:
     """Add profile and config selection shared by campaign commands."""
-    parser.add_argument("--profile", metavar="NAME", help="profile name from krum.toml / profile.toml")
-    parser.add_argument("--config", type=Path, metavar="PATH", help="explicit profile config file (TOML, JSON or YAML)")
+    parser.add_argument(
+        "--profile",
+        metavar="NAME",
+        help="profile to select from the loaded configuration (default: local or configured default)",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        metavar="PATH",
+        help="read profiles only from this TOML, JSON or YAML file",
+    )
 
 
 def _add_campaign_lookup_options(parser: argparse.ArgumentParser) -> None:
     """Add root/profile/config options shared by commands taking a campaign id."""
     parser.add_argument("campaign_id", help="campaign identifier")
-    parser.add_argument("--root", type=Path, help="campaign root directory")
+    parser.add_argument("--root", type=Path, help="directory containing campaign folders")
     _add_campaign_config_options(parser)
 
 
 def _add_log_stream_options(parser: argparse.ArgumentParser) -> None:
     """Add plain log stream filters shared by ``watch --logs`` and ``logs``."""
-    parser.add_argument("--phase", dest="phases", action="append", metavar="NAME", help="filter by phase (repeatable)")
+    parser.add_argument(
+        "--phase",
+        dest="phases",
+        action="append",
+        metavar="NAME",
+        help="only print logs from this phase (repeatable)",
+    )
     parser.add_argument(
         "--experiment",
         dest="experiments",
         action="append",
         metavar="NAME",
-        help="filter by experiment (repeatable)",
+        help="only print logs from this experiment (repeatable)",
     )
-    parser.add_argument("--follow", "-f", action="store_true", help="keep following until the campaign finishes")
-    parser.add_argument("--no-prefix", action="store_true", help="omit the [phase/experiment] prefix")
+    parser.add_argument("--follow", "-f", action="store_true", help="keep following until campaign_finished")
+    parser.add_argument("--no-prefix", action="store_true", help="omit the [phase/experiment] line prefix")
+
+
+def _add_parser(
+    subcommands: Any,
+    name: str,
+    *,
+    help: str,
+    description: str,
+    examples: Sequence[str],
+) -> argparse.ArgumentParser:
+    """Create a subcommand parser with a description and copy-paste examples."""
+    epilog = "Examples:\n" + "\n".join(f"  {example}" for example in examples)
+    return subcommands.add_parser(
+        name,
+        help=help,
+        description=description,
+        epilog=epilog,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="krum", description="Run and control krum campaigns of independent experiments."
+        prog="krum",
+        description=(
+            "Run, observe and control krum campaigns of independent experiments.\n\n"
+            "A campaign file defines campaign() returning a Campaign with phases and\n"
+            "independent experiments. Krum records JSONL events, caches results per\n"
+            "job key and shows an interactive TUI on a suitable terminal."
+        ),
+        epilog=(
+            "Examples:\n"
+            "  krum plan campaign.py --verbose\n"
+            "  krum run campaign.py\n"
+            "  krum campaign list\n"
+            "  krum watch <campaign-id>\n"
+            "  krum logs <campaign-id> --follow\n"
+            "  krum report <campaign-id> --format html -o report.html\n"
+            "  krum submit campaign.py --profile jean-zay --dry-run\n\n"
+            "Environment:\n"
+            "  KRUM_PROFILE=NAME      default profile name\n"
+            "  KRUM_NO_TUI=1          disable the interactive TUI\n"
+            "  NO_COLOR=1             disable ANSI colors\n"
+            "  TERM=xterm-256color    enable the Rich TUI when TERM is dumb\n\n"
+            "Run 'krum COMMAND --help' or 'krum GROUP SUBCOMMAND --help' for details."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     subcommands = parser.add_subparsers(dest="command", required=True)
 
-    run = subcommands.add_parser("run", help="run a campaign declaration file locally")
+    run = _add_parser(
+        subcommands,
+        "run",
+        help="run a campaign declaration file locally",
+        description=(
+            "Run a campaign declaration file locally.\n\n"
+            "Executes selected phases and experiments in order, reuses valid cached\n"
+            "jobs unless --force is given, and writes events under\n"
+            "<root>/<campaign-id>/events. On a suitable terminal the interactive\n"
+            "TUI is shown; use --no-tui or --no-progress for plain/quiet output."
+        ),
+        examples=(
+            "krum run campaign.py",
+            "krum run campaign.py --force",
+            "krum run campaign.py --phase theory --experiment e1",
+            "krum run campaign.py --no-tui --summary-json",
+        ),
+    )
     run.add_argument("definition", type=Path, help="Python file defining campaign()")
     run.add_argument("--phase", dest="phases", action="append", metavar="NAME", help="run only this phase (repeatable)")
     run.add_argument(
@@ -70,21 +144,34 @@ def _parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help="run only this experiment (repeatable)",
     )
-    run.add_argument("--root", type=Path, help="override the campaign event-log directory")
+    run.add_argument("--root", type=Path, help="campaign root directory (default: profile or .krum/campaigns)")
     run.add_argument("--campaign-id", dest="campaign_id", help="explicit campaign identifier")
-    run.add_argument("--force", action="store_true", help="re-run jobs even when their cached result is valid")
+    run.add_argument("--force", action="store_true", help="re-run jobs even when a cached result is valid")
     run.add_argument(
         "--no-tui", action="store_true", help="use the plain progress line instead of the interactive panel"
     )
     run.add_argument(
         "--no-progress", action="store_true", help="disable the live display; event logs are still written"
     )
-    run.add_argument("--summary-json", action="store_true", help="print the final report as JSON")
+    run.add_argument("--summary-json", action="store_true", help="print the final report as JSON on stdout")
     run.add_argument("--bell", action="store_true", help="ring the terminal bell when the campaign finishes")
-    run.add_argument("--keep-going", action="store_true", help="continue with later experiments after failures")
+    run.add_argument("--keep-going", action="store_true", help="continue with later experiments after a failure")
     _add_campaign_config_options(run)
 
-    plan = subcommands.add_parser("plan", help="show what a campaign would run, without executing it")
+    plan = _add_parser(
+        subcommands,
+        "plan",
+        help="show what a campaign would run, without executing it",
+        description=(
+            "Dry-run a campaign: show cache decisions, run counts, reasons and\n"
+            "duration estimates without executing jobs or creating a campaign."
+        ),
+        examples=(
+            "krum plan campaign.py",
+            "krum plan campaign.py --verbose",
+            "krum plan campaign.py --phase theory --experiment e1 --json",
+        ),
+    )
     plan.add_argument("definition", type=Path, help="Python file defining campaign()")
     plan.add_argument(
         "--phase", dest="phases", action="append", metavar="NAME", help="plan only this phase (repeatable)"
@@ -96,19 +183,41 @@ def _parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help="plan only this experiment (repeatable)",
     )
-    plan.add_argument("--verbose", action="store_true", help="list every job decision")
+    plan.add_argument("--verbose", action="store_true", help="show every job decision and cache reason")
     plan.add_argument("--json", action="store_true", dest="as_json", help="print the plan as JSON")
     _add_campaign_config_options(plan)
 
-    submit = subcommands.add_parser("submit", help="submit a campaign to an execution backend")
-    submit.add_argument("definition", type=Path, help="Python file defining campaign()")
-    submit.add_argument("--phase", dest="phases", action="append", metavar="NAME", help="submit only this phase")
-    submit.add_argument(
-        "--experiment", dest="experiments", action="append", metavar="NAME", help="submit this experiment"
+    submit = _add_parser(
+        subcommands,
+        "submit",
+        help="submit a campaign to an execution backend",
+        description=(
+            "Submit a campaign to the profile's backend (currently Slurm).\n\n"
+            "Generates one sbatch script per selected experiment plus a finalizer.\n"
+            "Without --detach, attaches watch on the submitted campaign. Use\n"
+            "--dry-run to inspect generated scripts without calling sbatch."
+        ),
+        examples=(
+            "krum submit campaign.py --profile jean-zay --dry-run",
+            "krum submit campaign.py --profile jean-zay",
+            "krum submit campaign.py --profile jean-zay --detach --campaign-id study-1",
+            "krum submit campaign.py --profile jean-zay --auto-retry 2",
+        ),
     )
-    submit.add_argument("--root", type=Path, help="override the campaign root directory")
+    submit.add_argument("definition", type=Path, help="Python file defining campaign()")
+    submit.add_argument(
+        "--phase", dest="phases", action="append", metavar="NAME", help="submit only this phase (repeatable)"
+    )
+    submit.add_argument(
+        "--experiment",
+        dest="experiments",
+        action="append",
+        metavar="NAME",
+        help="submit only this experiment (repeatable)",
+    )
+    submit.add_argument("--root", type=Path, help="campaign root directory")
     submit.add_argument("--campaign-id", dest="campaign_id", help="explicit campaign identifier")
-    submit.add_argument("--dry-run", action="store_true", help="generate backend jobs/scripts without submitting")
+    submit.add_argument("--dry-run", action="store_true", help="write backend scripts and manifest without submitting")
     submit.add_argument("--detach", action="store_true", help="return after submitting without attaching the monitor")
     submit.add_argument(
         "--auto-retry",
@@ -117,14 +226,29 @@ def _parser() -> argparse.ArgumentParser:
         const=1,
         default=0,
         metavar="N",
-        help="while attached, resubmit TIMEOUT/OUT_OF_MEMORY/NODE_FAIL work up to N times",
+        help="while attached, resubmit TIMEOUT/OUT_OF_MEMORY/NODE_FAIL work up to N times (default 1)",
     )
     submit.add_argument("--no-tui", action="store_true", help="use the plain progress line when attached")
     submit.add_argument("--summary-json", action="store_true", help="print the final report as JSON when attached")
     submit.add_argument("--bell", action="store_true", help="ring the terminal bell when the attached run finishes")
     _add_campaign_config_options(submit)
 
-    watch = subcommands.add_parser("watch", help="attach or replay a campaign's event stream")
+    watch = _add_parser(
+        subcommands,
+        "watch",
+        help="attach or replay a campaign's event stream",
+        description=(
+            "Attach to a running campaign or replay a completed one from its JSONL\n"
+            "event stream. The watch is read-only: q detaches and never changes\n"
+            "control files or submits jobs. Use --logs for plain log output."
+        ),
+        examples=(
+            "krum watch study-1 --root results/campaigns",
+            "krum watch study-1 --no-tui",
+            "krum watch study-1 --summary-json",
+            "krum watch study-1 --logs --follow --experiment e1",
+        ),
+    )
     _add_campaign_lookup_options(watch)
     watch.add_argument(
         "--logs",
@@ -137,27 +261,77 @@ def _parser() -> argparse.ArgumentParser:
     watch.add_argument("--summary-json", action="store_true", help="print the report as JSON on exit")
     _add_log_stream_options(watch)
 
-    logs = subcommands.add_parser("logs", help="print job logs (alias for krum watch --logs)")
+    logs = _add_parser(
+        subcommands,
+        "logs",
+        help="print job logs (alias for krum watch --logs)",
+        description=(
+            "Print retained job stdout/stderr log events as plain text.\n"
+            "This is a shortcut for 'krum watch CAMPAIGN_ID --logs'."
+        ),
+        examples=(
+            "krum logs study-1 --root results/campaigns",
+            "krum logs study-1 --experiment e1 --follow",
+            "krum logs study-1 --no-prefix > campaign.log",
+        ),
+    )
     _add_campaign_lookup_options(logs)
     _add_log_stream_options(logs)
 
-    campaign = subcommands.add_parser("campaign", help="inspect campaigns under a campaign root")
+    campaign = _add_parser(
+        subcommands,
+        "campaign",
+        help="inspect campaigns under a campaign root",
+        description="Inspect campaigns stored under a campaign root.",
+        examples=(
+            "krum campaign list",
+            "krum campaign list --root results/campaigns --json",
+        ),
+    )
     campaign_sub = campaign.add_subparsers(dest="campaign_command", required=True)
-    campaign_list = campaign_sub.add_parser("list", help="list campaigns under a campaign root")
+    campaign_list = _add_parser(
+        campaign_sub,
+        "list",
+        help="list campaigns under a campaign root",
+        description=(
+            "List campaigns discovered under --root, the selected profile's\n"
+            "campaign_dir or the default .krum/campaigns directory."
+        ),
+        examples=(
+            "krum campaign list",
+            "krum campaign list --root results/campaigns",
+            "krum campaign list --root results/campaigns --json",
+        ),
+    )
     campaign_list.add_argument("--root", type=Path, help="campaign root directory")
     campaign_list.add_argument("--json", action="store_true", dest="as_json", help="print campaigns as JSON")
     _add_campaign_config_options(campaign_list)
 
-    retry = subcommands.add_parser("retry", help="rerun failed/unstarted work of a campaign definition")
+    retry = _add_parser(
+        subcommands,
+        "retry",
+        help="rerun failed/unstarted work of a campaign definition",
+        description=(
+            "Reload the definition recorded in the manifest and rerun unfinished\n"
+            "work under a new campaign id. Completed jobs stay cached. For Slurm,\n"
+            "only experiments not in done state are resubmitted; --auto-retry can\n"
+            "resubmit TIMEOUT/OUT_OF_MEMORY/NODE_FAIL work while attached."
+        ),
+        examples=(
+            "krum retry study-1 --root results/campaigns",
+            "krum retry study-1 --campaign-id study-1-retry --detach",
+            "krum retry study-1 --auto-retry 1 --summary-json",
+        ),
+    )
     _add_campaign_lookup_options(retry)
     retry.add_argument("--campaign-id", dest="new_campaign_id", help="identifier for the new retry campaign")
     retry.add_argument(
         "--no-tui", action="store_true", help="use the plain progress line instead of the interactive panel"
     )
-    retry.add_argument("--no-progress", action="store_true", help="disable the live display")
+    retry.add_argument("--no-progress", action="store_true", help="disable the live display; still write events")
     retry.add_argument("--summary-json", action="store_true", help="print the final report as JSON")
     retry.add_argument("--bell", action="store_true", help="ring the terminal bell when the retry finishes")
-    retry.add_argument("--keep-going", action="store_true", help="continue with later experiments after failures")
+    retry.add_argument("--keep-going", action="store_true", help="continue with later experiments after a failure")
     retry.add_argument("--detach", action="store_true", help="return after resubmitting a remote campaign")
     retry.add_argument(
         "--auto-retry",
@@ -166,53 +340,183 @@ def _parser() -> argparse.ArgumentParser:
         const=1,
         default=0,
         metavar="N",
-        help="while attached, resubmit TIMEOUT/OUT_OF_MEMORY/NODE_FAIL work up to N times",
+        help="while attached, resubmit TIMEOUT/OUT_OF_MEMORY/NODE_FAIL work up to N times (default 1)",
     )
 
-    cache = subcommands.add_parser("cache", help="inspect or prune cached job folders")
+    cache = _add_parser(
+        subcommands,
+        "cache",
+        help="inspect or prune cached job folders",
+        description=(
+            "Inspect and prune cached job folders for a campaign's independent\n"
+            "stores. Cache cleanup is separate from event/log retention."
+        ),
+        examples=(
+            "krum cache list study-1 --root results/campaigns",
+            "krum cache clean study-1 --older-than 30 --dry-run",
+            "krum cache clean study-1 --stale --dry-run",
+        ),
+    )
     cache_sub = cache.add_subparsers(dest="cache_command", required=True)
-    cache_list = cache_sub.add_parser("list", help="list cached job folders")
+    cache_list = _add_parser(
+        cache_sub,
+        "list",
+        help="list cached job folders",
+        description="List cached job folders with status, size and age.",
+        examples=(
+            "krum cache list study-1 --root results/campaigns",
+            "krum cache list study-1 --json",
+        ),
+    )
     _add_campaign_lookup_options(cache_list)
     cache_list.add_argument("--json", action="store_true", dest="as_json", help="print entries as JSON")
-    cache_clean = cache_sub.add_parser("clean", help="prune cached job folders")
+    cache_clean = _add_parser(
+        cache_sub,
+        "clean",
+        help="prune cached job folders",
+        description=(
+            "Remove cached job folders selected by age, experiment or stale keys.\n"
+            "At least one selector is required; use --dry-run to preview. Only\n"
+            "folders inside stores recorded in the manifest are considered."
+        ),
+        examples=(
+            "krum cache clean study-1 --older-than 30 --dry-run",
+            "krum cache clean study-1 --experiment e1 --dry-run",
+            "krum cache clean study-1 --stale --dry-run",
+        ),
+    )
     _add_campaign_lookup_options(cache_clean)
     cache_clean.add_argument("--older-than", type=float, metavar="DAYS", help="only folders older than DAYS")
     cache_clean.add_argument(
-        "--experiment", dest="experiments", action="append", metavar="NAME", help="only this experiment (repeatable)"
+        "--experiment",
+        dest="experiments",
+        action="append",
+        metavar="NAME",
+        help="only folders for this experiment (repeatable)",
     )
-    cache_clean.add_argument("--stale", action="store_true", help="only folders whose key is no longer planned")
+    cache_clean.add_argument("--stale", action="store_true", help="only folders whose job key is no longer planned")
     cache_clean.add_argument("--dry-run", action="store_true", help="show what would be removed without deleting")
 
-    profiles = subcommands.add_parser("profiles", help="list or show configured profiles")
+    profiles = _add_parser(
+        subcommands,
+        "profiles",
+        help="list or show configured profiles",
+        description=("List or show profiles loaded from project/user config files and\noptional --config files."),
+        examples=(
+            "krum profiles list",
+            "krum profiles list --json",
+            "krum profiles show jean-zay --config ./krum.toml",
+        ),
+    )
     profiles_sub = profiles.add_subparsers(dest="profiles_command", required=True)
-    profiles_list = profiles_sub.add_parser("list", help="list profile names")
-    profiles_list.add_argument("--config", type=Path, metavar="PATH", help="explicit profile config file")
+    profiles_list = _add_parser(
+        profiles_sub,
+        "list",
+        help="list profile names",
+        description="List loaded profiles, their backends and whether one is the default.",
+        examples=("krum profiles list", "krum profiles list --json"),
+    )
+    profiles_list.add_argument(
+        "--config", type=Path, metavar="PATH", help="read profiles only from this TOML, JSON or YAML file"
+    )
     profiles_list.add_argument("--json", action="store_true", dest="as_json", help="print as JSON")
-    profiles_show = profiles_sub.add_parser("show", help="show one profile")
+    profiles_show = _add_parser(
+        profiles_sub,
+        "show",
+        help="show one profile",
+        description="Show one profile's backend and resolved option values.",
+        examples=(
+            "krum profiles show jean-zay",
+            "krum profiles show local --json",
+        ),
+    )
     profiles_show.add_argument("name", help="profile name")
-    profiles_show.add_argument("--config", type=Path, metavar="PATH", help="explicit profile config file")
+    profiles_show.add_argument(
+        "--config", type=Path, metavar="PATH", help="read profiles only from this TOML, JSON or YAML file"
+    )
     profiles_show.add_argument("--json", action="store_true", dest="as_json", help="print as JSON")
 
-    doctor = subcommands.add_parser("doctor", help="check krum's environment and configuration")
+    doctor = _add_parser(
+        subcommands,
+        "doctor",
+        help="check krum's environment and configuration",
+        description=(
+            "Check Python, krum, Rich, terminal/color settings, profile resolution,\n"
+            "backend availability and optionally a campaign definition and its plan."
+        ),
+        examples=(
+            "krum doctor",
+            "krum doctor campaign.py --profile jean-zay --config ./krum.toml",
+        ),
+    )
     doctor.add_argument("definition", nargs="?", type=Path, help="optional campaign definition to validate")
     doctor.add_argument("--profile", metavar="NAME", help="profile to validate")
-    doctor.add_argument("--config", type=Path, metavar="PATH", help="explicit profile config file")
+    doctor.add_argument(
+        "--config", type=Path, metavar="PATH", help="read profiles only from this TOML, JSON or YAML file"
+    )
 
-    report = subcommands.add_parser("report", help="render a campaign report from its persisted events")
+    report = _add_parser(
+        subcommands,
+        "report",
+        help="render a campaign report from its persisted events",
+        description=(
+            "Render a report from the manifest, JSONL events and state snapshot.\n"
+            "Outputs Markdown, JSON or a self-contained HTML document."
+        ),
+        examples=(
+            "krum report study-1",
+            "krum report study-1 --format json",
+            "krum report study-1 --format html --output report.html",
+        ),
+    )
     _add_campaign_lookup_options(report)
     report.add_argument("--format", choices=("md", "json", "html"), default="md", help="report format (default: md)")
     report.add_argument("--output", "-o", type=Path, help="write the report to this file instead of stdout")
 
-    for name, help_text in (
-        ("pause", "pause a campaign before its next job"),
-        ("resume", "resume a paused campaign"),
-        ("cancel", "cancel a campaign"),
-        ("status", "show a campaign snapshot"),
-    ):
-        control = subcommands.add_parser(name, help=help_text)
+    control_commands = {
+        "pause": (
+            "pause a campaign before its next job",
+            "Ask a campaign to pause before its next job. Local pause is cooperative;\n"
+            "the currently running job always finishes.",
+            ("krum pause study-1 --root results/campaigns",),
+        ),
+        "resume": (
+            "resume a paused campaign",
+            "Remove a pending pause request from a campaign.",
+            ("krum resume study-1 --root results/campaigns",),
+        ),
+        "cancel": (
+            "cancel a campaign",
+            "Ask a campaign to stop after its current job. --force also interrupts\n"
+            "a running local controller; Slurm cancel calls scancel for all jobs.",
+            (
+                "krum cancel study-1",
+                "krum cancel study-1 --force",
+            ),
+        ),
+        "status": (
+            "show a campaign snapshot",
+            "Show a campaign snapshot from state, events and its backend. For Slurm,\n"
+            "includes scheduler states, heartbeat ages and stall/retryable flags.",
+            (
+                "krum status study-1",
+                "krum status study-1 --json",
+            ),
+        ),
+    }
+    for name, (help_text, description, examples) in control_commands.items():
+        control = _add_parser(
+            subcommands,
+            name,
+            help=help_text,
+            description=description,
+            examples=examples,
+        )
         _add_campaign_lookup_options(control)
         if name == "cancel":
-            control.add_argument("--force", action="store_true", help="also interrupt the running controller process")
+            control.add_argument(
+                "--force", action="store_true", help="also interrupt the running local controller process"
+            )
         if name == "status":
             control.add_argument("--json", action="store_true", dest="as_json", help="print the snapshot as JSON")
     return parser

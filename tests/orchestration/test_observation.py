@@ -345,6 +345,26 @@ class ObservationCliTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("no definition path", error.getvalue())
 
+    def test_cli_help_includes_descriptions_and_examples(self) -> None:
+        """Root and nested command help explain purpose, options and usage examples."""
+        cases = [
+            (["--help"], ("Run, observe and control", "krum watch", "KRUM_NO_TUI")),
+            (["run", "--help"], ("Run a campaign declaration", "krum run campaign.py --force")),
+            (["cache", "--help"], ("Inspect and prune", "krum cache clean")),
+            (["cache", "clean", "--help"], ("At least one selector", "--stale --dry-run")),
+            (["watch", "--help"], ("replay a completed one", "krum watch study-1 --logs --follow")),
+            (["campaign", "list", "--help"], ("List campaigns discovered", "--json")),
+            (["profiles", "show", "--help"], ("Show one profile's backend", "krum profiles show jean-zay")),
+        ]
+        for argv, snippets in cases:
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as caught:
+                main(argv)
+            self.assertEqual(caught.exception.code, 0)
+            text = output.getvalue()
+            for snippet in snippets:
+                self.assertIn(snippet, text)
+
     def test_watch_follow_reads_live_events(self) -> None:
         """The event tailer handles appended chunks and incomplete lines."""
         from krum.orchestration.watch import EventTailer
