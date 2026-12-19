@@ -15,7 +15,7 @@ from krum import __version__
 
 from ..backends import CampaignHandle, get_backend
 from ..campaign import Campaign, Phase
-from ..campaign.cache import campaign_cache_entries, clean_cache, current_keys_from_campaign, format_cache_entry
+from ..campaign.cache import campaign_cache_entries, clean_cache, current_keys_from_campaign
 from ..campaign.loader import load_campaign
 from ..campaign.plan import build_plan, plan_to_dict, render_plan
 from ..campaign.report import build_report, render_html, render_markdown, report_json
@@ -1075,6 +1075,53 @@ def _cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_cache_table(entries: Sequence[Any], *, title: str) -> None:
+    """Render cache entries as a Rich table resembling the TUI/summary panels."""
+    from rich import box
+    from rich.console import Console
+    from rich.table import Table
+    from rich.text import Text
+
+    table = Table(
+        title=title,
+        title_justify="left",
+        header_style="bold dim",
+        border_style="dim",
+        box=box.ROUNDED,
+        padding=(0, 1),
+        expand=True,
+    )
+    table.add_column("phase", no_wrap=True, overflow="ellipsis")
+    table.add_column("experiment", no_wrap=True, overflow="ellipsis")
+    table.add_column("status", no_wrap=True)
+    table.add_column("key", no_wrap=True)
+    table.add_column("size", justify="right", no_wrap=True)
+    table.add_column("age", justify="right", no_wrap=True)
+    table.add_column("path", no_wrap=True, overflow="ellipsis", ratio=1)
+    status_styles = {"done": "green", "failed": "red", "cached": "dim", "unknown": "dim"}
+    for entry in entries:
+        table.add_row(
+            entry.phase,
+            entry.experiment,
+            Text(entry.status, style=status_styles.get(entry.status, "")),
+            entry.key[:16],
+            _format_cache_size(entry.bytes),
+            f"{entry.age_seconds / 86400.0:.1f}d",
+            str(entry.path),
+        )
+    Console().print(table)
+
+
+def _format_cache_size(size: int) -> str:
+    """Format a byte count for the cache table."""
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
+        value /= 1024
+    return f"{size} B"
+
+
 def _cmd_cache(args: argparse.Namespace) -> int:
     handle = _load_handle(args)
     entries = campaign_cache_entries(handle.directory, handle.manifest)
@@ -1108,9 +1155,7 @@ def _cmd_cache(args: argparse.Namespace) -> int:
                 )
             )
         else:
-            print(f"{'phase':<16} {'experiment':<24} {'status':<7} {'key':<16} {'size':>10} {'age':>7}  path")
-            for entry in entries:
-                print(format_cache_entry(entry))
+            _print_cache_table(entries, title=f"Cache · {handle.campaign_id}")
             total = sum(entry.bytes for entry in entries)
             print(f"{len(entries)} cached job(s) · {total / 1024 / 1024:.2f} MB (raw {total} bytes)")
         return 0
@@ -1134,8 +1179,7 @@ def _cmd_cache(args: argparse.Namespace) -> int:
     action = "would remove" if args.dry_run else "removed"
     print(f"{action} {len(selected)} cached job(s) ({removed_bytes / 1024 / 1024:.2f} MB)")
     if args.dry_run:
-        for entry in selected:
-            print(format_cache_entry(entry))
+        _print_cache_table(selected, title=f"Cache removal preview · {handle.campaign_id}")
     return 0
 
 
