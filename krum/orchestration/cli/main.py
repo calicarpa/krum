@@ -69,6 +69,15 @@ def _add_log_stream_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--no-prefix", action="store_true", help="omit the [phase/experiment] line prefix")
 
 
+class _HelpFormatter(argparse.RawDescriptionHelpFormatter):
+    """Show subcommands as one aligned line per command instead of a brace list."""
+
+    def _format_action(self, action: argparse.Action) -> str:
+        if isinstance(action, argparse._SubParsersAction):
+            return self._join_parts([self._format_action(subaction) for subaction in action._get_subactions()])
+        return super()._format_action(action)
+
+
 def _add_parser(
     subcommands: Any,
     name: str,
@@ -81,11 +90,22 @@ def _add_parser(
     epilog = "Examples:\n" + "\n".join(f"  {example}" for example in examples)
     return subcommands.add_parser(
         name,
-        help=help,
+        help=help[:1].upper() + help[1:],
         description=description,
         epilog=epilog,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        formatter_class=_HelpFormatter,
     )
+
+
+def _subparser_for(parser: argparse.ArgumentParser, name: str) -> argparse.ArgumentParser | None:
+    """Find a direct child parser by command name."""
+    for action in parser._actions:
+        choices = getattr(action, "choices", None)
+        if isinstance(choices, Mapping) and name in choices:
+            child = choices[name]
+            if isinstance(child, argparse.ArgumentParser):
+                return child
+    return None
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -113,9 +133,9 @@ def _parser() -> argparse.ArgumentParser:
             "  TERM=xterm-256color    enable the Rich TUI when TERM is dumb\n\n"
             "Run 'krum COMMAND --help' or 'krum GROUP SUBCOMMAND --help' for details."
         ),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        formatter_class=_HelpFormatter,
     )
-    subcommands = parser.add_subparsers(dest="command", required=True)
+    subcommands = parser.add_subparsers(dest="command", title="commands", metavar="COMMAND")
 
     run = _add_parser(
         subcommands,
@@ -288,7 +308,7 @@ def _parser() -> argparse.ArgumentParser:
             "krum campaign list --root results/campaigns --json",
         ),
     )
-    campaign_sub = campaign.add_subparsers(dest="campaign_command", required=True)
+    campaign_sub = campaign.add_subparsers(dest="campaign_command", title="commands", metavar="SUBCOMMAND")
     campaign_list = _add_parser(
         campaign_sub,
         "list",
@@ -357,7 +377,7 @@ def _parser() -> argparse.ArgumentParser:
             "krum cache clean study-1 --stale --dry-run",
         ),
     )
-    cache_sub = cache.add_subparsers(dest="cache_command", required=True)
+    cache_sub = cache.add_subparsers(dest="cache_command", title="commands", metavar="SUBCOMMAND")
     cache_list = _add_parser(
         cache_sub,
         "list",
@@ -408,7 +428,7 @@ def _parser() -> argparse.ArgumentParser:
             "krum profiles show jean-zay --config ./krum.toml",
         ),
     )
-    profiles_sub = profiles.add_subparsers(dest="profiles_command", required=True)
+    profiles_sub = profiles.add_subparsers(dest="profiles_command", title="commands", metavar="SUBCOMMAND")
     profiles_list = _add_parser(
         profiles_sub,
         "list",
@@ -1163,6 +1183,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Parse arguments and run or control the requested campaign."""
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.command is None:
+        parser.print_help()
+        return 0
+    group_dest = {"campaign": "campaign_command", "cache": "cache_command", "profiles": "profiles_command"}
+    subcommand = group_dest.get(str(args.command))
+    if subcommand is not None and getattr(args, subcommand, None) is None:
+        group_parser = _subparser_for(parser, str(args.command))
+        if group_parser is not None:
+            group_parser.print_help()
+        return 0
     dispatch: dict[str, Any] = {
         "run": _cmd_run,
         "plan": _cmd_plan,
