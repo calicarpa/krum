@@ -4,9 +4,9 @@
 
 Krum is a modular Python framework for implementing, comparing, and evaluating
 Byzantine-resilient Gradient Aggregation Rules (GARs). It provides
-state-of-the-art aggregators, attack strategies, IID/non-IID data
-partitioners, experiment orchestration, caching, and Slurm-ready campaign
-execution with an interactive terminal UI.
+aggregators, attack strategies, IID and non-IID data partitioners, experiment
+orchestration, caching, and Slurm-style campaign execution with an interactive
+terminal UI.
 
 ## Installation
 
@@ -64,9 +64,9 @@ print(f"Average result norm: {naive.norm().item():.4f}")
 
 ## Campaign Orchestration
 
-Krum also ships an orchestration layer for running sweeps of independent
-experiments with metrics, caching, event logs, a Rich TUI, and remote
-execution backends such as Slurm.
+Krum includes orchestration for running sweeps of independent experiments with
+metrics, caching, event logs, a Rich TUI, and remote execution backends such as
+Slurm.
 
 Declare a campaign in `campaign.py`:
 
@@ -117,7 +117,7 @@ Experiment(
 )
 ```
 
-Additional runnable examples live in [`examples/`](examples/).
+Runnable examples are in [`examples/`](examples/).
 
 ## Features
 
@@ -142,10 +142,10 @@ Additional runnable examples live in [`examples/`](examples/).
 
 ## Documentation
 
-Full documentation, tutorials, and API reference:
+Documentation, tutorials and API reference are available at
 [calicarpa.github.io/krum](https://calicarpa.github.io/krum/).
 
-Useful starting points:
+Start with:
 
 - [Campaign concepts](docs/tutorials/orchestration_concepts.rst)
 - [First campaign](docs/tutorials/first_campaign.rst)
@@ -182,8 +182,8 @@ make clean  # remove generated files
 ```
 
 Tests run automatically on every push and pull request via GitHub Actions on
-Python 3.12–3.14.
+Python 3.12 to 3.14.
 
 ## License
 
-MIT License — see [LICENSE](LICENSE).
+MIT License. See [LICENSE](LICENSE).
