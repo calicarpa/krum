@@ -228,6 +228,25 @@ class ObservationCliTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(main(["watch", "logs", "--root", str(self.campaigns), "--no-tui"]), 0)
 
+        listing = io.StringIO()
+        with contextlib.redirect_stdout(listing):
+            self.assertEqual(main(["campaign", "list", "--root", str(self.campaigns)]), 0)
+        self.assertIn("logs  done  cli-obs", listing.getvalue())
+        listing_json = io.StringIO()
+        with contextlib.redirect_stdout(listing_json):
+            self.assertEqual(main(["campaign", "list", "--root", str(self.campaigns), "--json"]), 0)
+        parsed = json.loads(listing_json.getvalue())
+        self.assertEqual(parsed[0]["campaign"], "logs")
+        self.assertEqual(parsed[0]["status"], "done")
+        self.assertEqual(parsed[0]["title"], "cli-obs")
+        self.assertEqual(parsed[0]["backend"], "local")
+        self.assertEqual(parsed[0]["profile"], "local")
+        self.assertEqual(Path(parsed[0]["directory"]), self.campaigns / "logs")
+        empty = io.StringIO()
+        with contextlib.redirect_stdout(empty):
+            self.assertEqual(main(["campaign", "list", "--root", str(self.root / "missing")]), 0)
+        self.assertIn("no campaigns found", empty.getvalue())
+
     def test_report_failure_content(self) -> None:
         """A failed report includes the failed experiment and job failure details."""
         definition = _write_definition(

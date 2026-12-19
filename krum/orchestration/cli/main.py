@@ -141,6 +141,13 @@ def _parser() -> argparse.ArgumentParser:
     _add_campaign_lookup_options(logs)
     _add_log_stream_options(logs)
 
+    campaign = subcommands.add_parser("campaign", help="inspect campaigns under a campaign root")
+    campaign_sub = campaign.add_subparsers(dest="campaign_command", required=True)
+    campaign_list = campaign_sub.add_parser("list", help="list campaigns under a campaign root")
+    campaign_list.add_argument("--root", type=Path, help="campaign root directory")
+    campaign_list.add_argument("--json", action="store_true", dest="as_json", help="print campaigns as JSON")
+    _add_campaign_config_options(campaign_list)
+
     retry = subcommands.add_parser("retry", help="rerun failed/unstarted work of a campaign definition")
     _add_campaign_lookup_options(retry)
     retry.add_argument("--campaign-id", dest="new_campaign_id", help="identifier for the new retry campaign")
@@ -595,6 +602,59 @@ def _cmd_retry(args: argparse.Namespace) -> int:
     return 1 if result.status == "failed" else 0
 
 
+def _cmd_campaign(args: argparse.Namespace) -> int:
+    loaded = load_config(args.config)
+    entries: list[dict[str, Any]] = []
+    seen: set[Path] = set()
+    for root in _candidate_roots(args, loaded):
+        if not root.is_dir():
+            continue
+        for directory in sorted(root.iterdir()):
+            if directory in seen or not (directory / "manifest.json").is_file():
+                continue
+            seen.add(directory)
+            try:
+                manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(manifest, Mapping):
+                continue
+            state: dict[str, Any] = {}
+            summary: dict[str, Any] = {}
+            for name, target in (("state.json", state), ("summary.json", summary)):
+                path = directory / name
+                if path.is_file():
+                    try:
+                        payload = json.loads(path.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        payload = {}
+                    if isinstance(payload, Mapping):
+                        target.update(payload)
+            status = str(summary.get("status") or state.get("status") or "unknown")
+            entries.append({
+                "campaign": str(manifest.get("campaign") or directory.name),
+                "title": manifest.get("title"),
+                "status": status,
+                "backend": manifest.get("backend"),
+                "profile": manifest.get("profile"),
+                "created": manifest.get("created"),
+                "updated": state.get("updated"),
+                "directory": str(directory),
+            })
+    if args.as_json:
+        print(json.dumps(entries, indent=2, sort_keys=True, default=str))
+        return 0
+    if not entries:
+        print("no campaigns found")
+        return 0
+    for item in entries:
+        print(
+            f"{item['campaign']}  {item['status']}  {item['title'] or ''}  "
+            f"[{item['backend'] or '?'}/{item['profile'] or '?'}]  {item['directory']}"
+        )
+    return 0
+
+
 def _cmd_report(args: argparse.Namespace) -> int:
     handle = _load_handle(args)
     report = build_report(handle.directory)
@@ -805,6 +865,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "submit": _cmd_submit,
         "watch": _cmd_watch,
         "logs": _cmd_logs,
+        "campaign": _cmd_campaign,
         "retry": _cmd_retry,
         "report": _cmd_report,
         "cache": _cmd_cache,

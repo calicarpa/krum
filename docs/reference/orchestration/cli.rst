@@ -64,6 +64,15 @@ Thin alias for ``krum watch CAMPAIGN_ID --logs``. Accepts ``--root``,
 ``--follow``/``-f`` and ``--no-prefix`` (raw lines). Default prefix is
 ``[phase/experiment]``.
 
+``krum campaign list``
+^^^^^^^^^^^^^^^^^^^^^^
+
+List campaigns discovered under ``--root``, the selected profile's
+``campaign_dir`` or the default ``.krum/campaigns``. Flags: ``--root DIR``,
+``--profile NAME``, ``--config PATH``, ``--json``. Text output shows campaign
+id, status, title, backend/profile and directory; malformed manifests are
+skipped.
+
 ``krum retry CAMPAIGN_ID``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
