@@ -9,8 +9,9 @@ Run from the repository root in an interactive terminal:
 
     env -u NO_COLOR TERM=xterm-256color uv run krum run examples/campaign_demo.py --force
     uv run krum plan examples/campaign_demo.py --verbose
-    uv run krum watch <campaign-id> --root results/demo/campaigns
-    uv run krum logs <campaign-id> --root results/demo/campaigns
+    uv run krum campaign list
+    uv run krum watch <campaign-id>
+    uv run krum logs <campaign-id>
 
 To re-arm the transient failure after a successful run:
 

@@ -133,11 +133,15 @@ To force recomputation:
 ------------------------------
 
 The repository ships one runnable demo with slow jobs (about 30 seconds per
-job) and one transient failure:
+job) and one transient failure. Its root `krum.toml` defines a default local
+profile pointing at `results/demo/campaigns`, so demo commands do not need
+`--root`:
 
 .. code-block:: bash
 
    uv run krum run examples/campaign_demo.py --force
+   uv run krum campaign list
+   uv run krum cache list <campaign-id>
 
 The first job fails once after about 10 seconds; retrying it succeeds and the
 rest of the demo keeps running for a couple of minutes. While the failure
