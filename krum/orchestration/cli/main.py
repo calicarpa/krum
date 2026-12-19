@@ -70,12 +70,29 @@ def _add_log_stream_options(parser: argparse.ArgumentParser) -> None:
 
 
 class _HelpFormatter(argparse.RawDescriptionHelpFormatter):
-    """Show subcommands as one aligned line per command instead of a brace list."""
+    """Nuxt-like help layout with uppercase sections and one line per command."""
+
+    def _format_usage(self, usage: Any, actions: Any, groups: Any, prefix: Any) -> str:
+        if prefix is None or str(prefix).strip().lower().startswith("usage"):
+            prefix = "USAGE "
+        return super()._format_usage(usage, actions, groups, prefix)
+
+    def format_help(self) -> str:
+        text = super().format_help()
+        for heading in ("ARGUMENTS", "OPTIONS", "COMMANDS"):
+            text = text.replace(f"\n{heading}:\n", f"\n{heading}\n")
+        return text
 
     def _format_action(self, action: argparse.Action) -> str:
         if isinstance(action, argparse._SubParsersAction):
             return self._join_parts([self._format_action(subaction) for subaction in action._get_subactions()])
         return super()._format_action(action)
+
+
+def _style_parser(parser: argparse.ArgumentParser) -> None:
+    """Use uppercase Nuxt-like section titles for a parser."""
+    parser._optionals.title = "OPTIONS"
+    parser._positionals.title = "ARGUMENTS"
 
 
 def _add_parser(
@@ -88,13 +105,15 @@ def _add_parser(
 ) -> argparse.ArgumentParser:
     """Create a subcommand parser with a description and copy-paste examples."""
     epilog = "Examples:\n" + "\n".join(f"  {example}" for example in examples)
-    return subcommands.add_parser(
+    parser = subcommands.add_parser(
         name,
         help=help[:1].upper() + help[1:],
         description=description,
         epilog=epilog,
         formatter_class=_HelpFormatter,
     )
+    _style_parser(parser)
+    return parser
 
 
 def _subparser_for(parser: argparse.ArgumentParser, name: str) -> argparse.ArgumentParser | None:
@@ -131,11 +150,12 @@ def _parser() -> argparse.ArgumentParser:
             "  KRUM_NO_TUI=1          disable the interactive TUI\n"
             "  NO_COLOR=1             disable ANSI colors\n"
             "  TERM=xterm-256color    enable the Rich TUI when TERM is dumb\n\n"
-            "Run 'krum COMMAND --help' or 'krum GROUP SUBCOMMAND --help' for details."
+            "Use krum <command> --help for more information about a command."
         ),
         formatter_class=_HelpFormatter,
     )
-    subcommands = parser.add_subparsers(dest="command", title="commands", metavar="COMMAND")
+    _style_parser(parser)
+    subcommands = parser.add_subparsers(dest="command", title="COMMANDS", metavar="COMMAND")
 
     run = _add_parser(
         subcommands,
@@ -308,7 +328,7 @@ def _parser() -> argparse.ArgumentParser:
             "krum campaign list --root results/campaigns --json",
         ),
     )
-    campaign_sub = campaign.add_subparsers(dest="campaign_command", title="commands", metavar="SUBCOMMAND")
+    campaign_sub = campaign.add_subparsers(dest="campaign_command", title="COMMANDS", metavar="SUBCOMMAND")
     campaign_list = _add_parser(
         campaign_sub,
         "list",
@@ -377,7 +397,7 @@ def _parser() -> argparse.ArgumentParser:
             "krum cache clean study-1 --stale --dry-run",
         ),
     )
-    cache_sub = cache.add_subparsers(dest="cache_command", title="commands", metavar="SUBCOMMAND")
+    cache_sub = cache.add_subparsers(dest="cache_command", title="COMMANDS", metavar="SUBCOMMAND")
     cache_list = _add_parser(
         cache_sub,
         "list",
@@ -428,7 +448,7 @@ def _parser() -> argparse.ArgumentParser:
             "krum profiles show jean-zay --config ./krum.toml",
         ),
     )
-    profiles_sub = profiles.add_subparsers(dest="profiles_command", title="commands", metavar="SUBCOMMAND")
+    profiles_sub = profiles.add_subparsers(dest="profiles_command", title="COMMANDS", metavar="SUBCOMMAND")
     profiles_list = _add_parser(
         profiles_sub,
         "list",

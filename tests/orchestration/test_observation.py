@@ -368,10 +368,19 @@ class ObservationCliTest(unittest.TestCase):
     def test_cli_without_command_prints_command_list(self) -> None:
         """Bare krum and bare command groups print help with one line per command."""
         for argv, expected in (
-            ([], ("commands:", "run", "Run a campaign declaration file locally", "krum COMMAND --help")),
-            (["cache"], ("commands:", "list", "clean", "Prune cached job folders")),
-            (["campaign"], ("commands:", "list", "List campaigns under a campaign root")),
-            (["profiles"], ("commands:", "show", "Show one profile")),
+            (
+                [],
+                (
+                    "USAGE krum",
+                    "OPTIONS",
+                    "COMMANDS",
+                    "Run a campaign declaration file locally",
+                    "Use krum <command> --help for more information about a command.",
+                ),
+            ),
+            (["cache"], ("USAGE krum cache", "COMMANDS", "List cached job folders", "Prune cached job folders")),
+            (["campaign"], ("USAGE krum campaign", "COMMANDS", "List campaigns under a campaign root")),
+            (["profiles"], ("USAGE krum profiles", "COMMANDS", "Show one profile")),
         ):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
