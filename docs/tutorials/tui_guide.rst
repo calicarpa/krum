@@ -104,6 +104,8 @@ It is strictly read-only:
 - replaying a completed campaign shows final counts/summary; in an interactive
   terminal it stays open so logs (``l``, ``/``, ``y``), jobs (``p``) and
   timeline (``t``) remain browsable until ``q``;
+- once replay reaches ``campaign_finished``, elapsed and seconds-per-job are
+  frozen at the campaign's recorded duration while you browse;
 - ``job_progress`` events update the metric of their own job key, including
   when several Slurm experiments emit interleaved events.
 

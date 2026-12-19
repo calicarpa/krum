@@ -100,8 +100,10 @@ Run and inspect campaigns from the CLI:
 ```bash
 uv run krum plan campaign.py --verbose
 uv run krum run campaign.py
+uv run krum campaign list --root results/campaigns
 uv run krum watch <campaign-id> --root results/campaigns
 uv run krum logs <campaign-id> --root results/campaigns
+uv run krum cache list <campaign-id> --root results/campaigns
 uv run krum report <campaign-id> --root results/campaigns --format md
 uv run krum submit campaign.py --profile jean-zay --dry-run
 ```
@@ -117,7 +119,9 @@ Experiment(
 )
 ```
 
-Runnable examples are in [`examples/`](examples/).
+Runnable examples are in [`examples/`](examples/). The repository root also
+ships a default `krum.toml` local profile pointing at `results/demo/campaigns`
+for the demo campaign.
 
 ## Features
 
@@ -132,8 +136,9 @@ Runnable examples are in [`examples/`](examples/).
 - **Model wrapper**: flat parameter/gradient views via `krum.primitives.Model`
 - **Experiment orchestration**: tasks, metrics, caching, events, reports,
   retries, and historical timing estimates
-- **Campaign CLI and TUI**: plan, run, watch, logs, report, cache management,
-  pause/resume/cancel, profile configuration, and doctor checks
+- **Campaign CLI and TUI**: plan, run, campaign list, watch, logs, report,
+  cache/profile/doctor tools, Rich tables and error panels, and interactive
+  TUI controls
 - **Execution backends**: local execution and generic Slurm submission with
   phase dependencies, heartbeats, `squeue`/`sacct` status, and per-experiment
   resources

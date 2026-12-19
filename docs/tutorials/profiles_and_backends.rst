@@ -127,6 +127,12 @@ by the Slurm backend as a per-experiment overlay on the profile (for example
 CPU partition for theory and GPU partition/GRES for applied experiments in the
 same campaign). Other backends may ignore them.
 
+The repository root ships a default ``krum.toml`` with a ``local`` profile
+whose ``campaign_dir`` points to ``results/demo/campaigns``, so from the
+repository root campaign, cache and watch commands find the demo without
+``--root``. Human CLI outputs are Rich tables; errors are red panels on stderr
+with hints (``--json`` and ``logs`` stay machine friendly).
+
 Inspecting and validating
 -------------------------
 

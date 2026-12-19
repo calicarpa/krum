@@ -18,6 +18,11 @@ Select by ``--profile NAME``, ``KRUM_PROFILE``, or top-level
 Values expand ``$ENV`` variables. Profiles must be a mapping (either under a
 ``profiles`` key or a flat mapping of profile names to mappings).
 
+The repository root ships a ``krum.toml`` with a ``local`` default profile
+whose ``campaign_dir`` is ``results/demo/campaigns``: from the repository root,
+``krum campaign list``, ``krum cache list``, ``krum watch`` and related
+commands find the demo campaigns without ``--root``.
+
 Profile fields
 --------------
 

@@ -23,8 +23,22 @@ Streams
   JSON.
 - Interactive panel/plain progress and logs go to the progress stream
   (standard error by default), preserving stdout for reports.
-- Errors from the CLI are printed to stderr with a ``krum <command>: ...``
-  prefix.
+- Errors are printed to stderr as a red Rich panel ``✗ Error · <command>``
+  with the message and a next-step hint. Usage errors translate argparse
+  wording into ``Missing required argument(s)``, ``Unknown command`` or
+  ``Unknown argument(s)`` and exit with code 2.
+
+Output style
+------------
+
+Human-readable commands use the same Rich visual language: rounded tables with
+left-aligned titles, lowercase headers and colored statuses. ``status`` shows
+campaign fields plus optional ``Jobs``/``Heartbeats``/``Alerts`` tables,
+``doctor`` shows ``✓ ok``/``! warn``/``✗ fail`` rows, ``campaign list`` levels
+campaigns, ``cache list`` lists phase/experiment entries and ``plan`` prints a
+table plus a ``Decisions`` table with ``--verbose``. ``run`` and local
+``retry`` finish with a stage result table. ``--json``, ``logs`` and
+``watch --logs`` keep machine-friendly raw output.
 
 Commands
 --------
@@ -32,7 +46,8 @@ Commands
 ``krum run DEFINITION``
 ^^^^^^^^^^^^^^^^^^^^^^^
 
-Run a campaign declaration locally.
+Run a campaign declaration locally. Human output finishes with a Rich stage
+result table; the interactive TUI remains available for live progress.
 
 Flags: ``--phase NAME`` and ``--experiment NAME`` (repeatable),
 ``--root DIR``, ``--campaign-id ID``, ``--force``, ``--keep-going``,
@@ -45,7 +60,9 @@ with ``krum plan``.
 
 Dry-run cache decisions, reasons and duration estimates. Flags: ``--phase``,
 ``--experiment`` (repeatable), ``--verbose`` (each job decision), ``--json``,
-``--profile``, ``--config``. Never executes jobs or creates a campaign.
+``--profile``, ``--config``. Text output is a Rich plan table with phase,
+experiment, job counts, estimate and miss reasons; ``--verbose`` adds a
+``Decisions`` table. Never executes jobs or creates a campaign.
 
 ``krum watch CAMPAIGN_ID``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -71,9 +88,9 @@ Thin alias for ``krum watch CAMPAIGN_ID --logs``. Accepts ``--root``,
 
 List campaigns discovered under ``--root``, the selected profile's
 ``campaign_dir`` or the default ``.krum/campaigns``. Flags: ``--root DIR``,
-``--profile NAME``, ``--config PATH``, ``--json``. Text output shows campaign
-id, status, title, backend/profile and directory; malformed manifests are
-skipped.
+``--profile NAME``, ``--config PATH``, ``--json``. Text output is a Rich
+table with campaign id, status, title, backend and profile; malformed
+manifests are skipped.
 
 ``krum retry CAMPAIGN_ID``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -107,23 +124,26 @@ Submit a campaign to the profile's backend (currently ``slurm``). Flags:
 
 Control through the campaign backend. Flags: ``--root``, ``--profile``,
 ``--config``. ``cancel`` accepts ``--force``; ``status`` accepts ``--json``.
-For Slurm, ``status`` includes per-job ``retryable``/``stalled`` flags,
-``heartbeat_age_seconds`` and top-level ``alerts`` for stale worker
-heartbeats (profile ``heartbeat_timeout``, default 300 seconds). Local
-pause/cancel are cooperative before the next job.
+Human ``status`` output is a Rich field/value table (``yes``/``no`` booleans,
+seconds for elapsed). For Slurm, ``status`` includes per-job
+``retryable``/``stalled`` flags, ``heartbeat_age_seconds`` and top-level
+``alerts`` for stale worker heartbeats (profile ``heartbeat_timeout``, default
+300 seconds), rendered as additional ``Jobs``/``Heartbeats``/``Alerts`` tables.
+Local pause/cancel are cooperative before the next job.
 
 ``krum cache list|clean CAMPAIGN_ID``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-``list`` prints every cached folder across all phases and experiments with
-phase, experiment, status, size and age. Filter with ``--phase NAME``,
-``--experiment NAME`` (repeatable) or ``--key PREFIX``; ``--json`` for machine
-output. ``clean`` requires at least one of ``--older-than DAYS``,
-``--phase NAME``, ``--experiment NAME`` (repeatable) or ``--stale``; add
-``--dry-run`` to preview. Only folders inside stores recorded in the manifest
-are considered. Campaign commands accepting ``CAMPAIGN_ID`` also resolve an
-id prefix or manifest title; when several campaigns match, the most recently
-created one is used (pass the exact id to target another).
+``list`` prints every cached folder across all phases and experiments as a
+Rich table with phase, experiment, status, size, age and path. Filter with
+``--phase NAME``, ``--experiment NAME`` (repeatable) or ``--key PREFIX``;
+``--json`` for machine output. ``clean`` requires at least one of
+``--older-than DAYS``, ``--phase NAME``, ``--experiment NAME`` (repeatable) or
+``--stale``; add ``--dry-run`` to preview a table. Only folders inside stores
+recorded in the manifest are considered. Campaign commands accepting
+``CAMPAIGN_ID`` also resolve an id prefix or manifest title; when several
+campaigns match, the most recently created one is used (pass the exact id to
+target another).
 
 ``krum profiles list|show``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -136,6 +156,7 @@ created one is used (pass the exact id to target another).
 
 Checks Python, krum, Rich, TTY/TERM/NO_COLOR, profile config/backend,
 optional declaration/plan and ``uv``. Flags ``--profile``, ``--config``.
+Text output is a Rich table with ``✓ ok``/``! warn``/``✗ fail`` rows.
 Exit code 1 if any required check fails.
 
 Example ``--summary-json`` output

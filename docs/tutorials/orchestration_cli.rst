@@ -46,6 +46,20 @@ The ``krum`` command groups:
    * - ``krum cache`` / ``profiles`` / ``doctor``
      - Maintenance and diagnostics.
 
+Output style
+------------
+
+Human-readable outputs share one Rich layout: rounded tables with left-aligned
+titles, colored statuses and lowercase headers. ``krum status`` renders
+``Status`` plus optional ``Jobs``, ``Heartbeats`` and ``Alerts`` tables;
+``krum doctor`` shows ``✓ ok``/``! warn``/``✗ fail`` rows; ``krum campaign
+list``, ``krum profiles list|show``, ``krum cache list`` and ``krum plan``
+render tables, and ``krum run``/local ``krum retry`` finish with a stage result
+table. Errors are red ``✗ Error · <command>`` panels with a clear message and a
+next-step hint (for example selectors for ``cache clean``), still on stderr
+with exit code 2. ``--json``, ``krum logs`` and ``krum watch --logs`` stay
+machine/pipeline friendly.
+
 Declaring a campaign
 --------------------
 
