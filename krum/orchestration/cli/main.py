@@ -44,7 +44,7 @@ def _add_campaign_config_options(parser: argparse.ArgumentParser) -> None:
 
 def _add_campaign_lookup_options(parser: argparse.ArgumentParser) -> None:
     """Add root/profile/config options shared by commands taking a campaign id."""
-    parser.add_argument("campaign_id", help="campaign identifier")
+    parser.add_argument("campaign_id", help="campaign identifier, unique id prefix or unique title")
     parser.add_argument("--root", type=Path, help="directory containing campaign folders")
     _add_campaign_config_options(parser)
 
@@ -389,10 +389,12 @@ def _parser() -> argparse.ArgumentParser:
         help="inspect or prune cached job folders",
         description=(
             "Inspect and prune cached job folders for a campaign's independent\n"
-            "stores. Cache cleanup is separate from event/log retention."
+            "stores across all phases and experiments. Cache cleanup is separate\n"
+            "from event/log retention."
         ),
         examples=(
             "krum cache list study-1 --root results/campaigns",
+            "krum cache list study-1 --phase theory --experiment e1",
             "krum cache clean study-1 --older-than 30 --dry-run",
             "krum cache clean study-1 --stale --dry-run",
         ),
@@ -402,31 +404,51 @@ def _parser() -> argparse.ArgumentParser:
         cache_sub,
         "list",
         help="list cached job folders",
-        description="List cached job folders with status, size and age.",
+        description=(
+            "List cached job folders across every phase and experiment with phase,\n"
+            "experiment, status, size and age. Filter with --phase, --experiment or\n"
+            "--key; campaign_id may be an exact id, unique id prefix or unique title."
+        ),
         examples=(
             "krum cache list study-1 --root results/campaigns",
+            "krum cache list study-1 --phase theory --experiment e1",
+            "krum cache list study-1 --key 4ec6d2f4",
             "krum cache list study-1 --json",
         ),
     )
     _add_campaign_lookup_options(cache_list)
+    cache_list.add_argument(
+        "--phase", dest="phases", action="append", metavar="NAME", help="only entries from this phase (repeatable)"
+    )
+    cache_list.add_argument(
+        "--experiment",
+        dest="experiments",
+        action="append",
+        metavar="NAME",
+        help="only entries from this experiment (repeatable)",
+    )
+    cache_list.add_argument("--key", metavar="KEY", help="only entries whose job key starts with KEY")
     cache_list.add_argument("--json", action="store_true", dest="as_json", help="print entries as JSON")
     cache_clean = _add_parser(
         cache_sub,
         "clean",
         help="prune cached job folders",
         description=(
-            "Remove cached job folders selected by age, experiment or stale keys.\n"
-            "At least one selector is required; use --dry-run to preview. Only\n"
-            "folders inside stores recorded in the manifest are considered."
+            "Remove cached job folders selected by age, phase, experiment or stale\n"
+            "keys. At least one selector is required; use --dry-run to preview.\n"
+            "Only folders inside stores recorded in the manifest are considered."
         ),
         examples=(
             "krum cache clean study-1 --older-than 30 --dry-run",
-            "krum cache clean study-1 --experiment e1 --dry-run",
+            "krum cache clean study-1 --phase theory --experiment e1 --dry-run",
             "krum cache clean study-1 --stale --dry-run",
         ),
     )
     _add_campaign_lookup_options(cache_clean)
     cache_clean.add_argument("--older-than", type=float, metavar="DAYS", help="only folders older than DAYS")
+    cache_clean.add_argument(
+        "--phase", dest="phases", action="append", metavar="NAME", help="only folders from this phase (repeatable)"
+    )
     cache_clean.add_argument(
         "--experiment",
         dest="experiments",
@@ -609,6 +631,42 @@ def _profile_for_control(args: argparse.Namespace, manifest: dict[str, Any], loa
     return Profile(name=profile_name, backend=str(manifest_backend or "local"))
 
 
+def _resolve_campaign_directory(reference: str, roots: Sequence[Path]) -> Path:
+    """Resolve an exact campaign id, unique id prefix or unique manifest title."""
+    for root in roots:
+        candidate = root / reference
+        if (candidate / "manifest.json").is_file():
+            return candidate
+    matches: list[Path] = []
+    seen: set[Path] = set()
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for candidate in sorted(root.iterdir()):
+            if not candidate.is_dir() or not (candidate / "manifest.json").is_file():
+                continue
+            resolved = candidate.resolve()
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            matched = candidate.name.startswith(reference)
+            if not matched:
+                try:
+                    manifest = json.loads((candidate / "manifest.json").read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                matched = isinstance(manifest, Mapping) and str(manifest.get("title") or "") == reference
+            if matched:
+                matches.append(candidate)
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        names = ", ".join(sorted(path.name for path in matches))
+        raise ValueError(f"campaign {reference!r} is ambiguous; matches: {names}")
+    searched = ", ".join(str(root / reference) for root in roots)
+    raise FileNotFoundError(f"campaign {reference!r} not found (searched: {searched})")
+
+
 def _load_handle(args: argparse.Namespace) -> CampaignHandle:
     """Find a campaign directory and resolve its control backend and profile."""
     loaded = load_config(args.config)
@@ -616,15 +674,7 @@ def _load_handle(args: argparse.Namespace) -> CampaignHandle:
         available = ", ".join(sorted(loaded.profiles)) or "(none)"
         raise ValueError(f"unknown profile {args.profile!r}; available profiles: {available}")
     roots = _candidate_roots(args, loaded)
-    directory: Path | None = None
-    for root in roots:
-        candidate = root / args.campaign_id
-        if (candidate / "manifest.json").is_file():
-            directory = candidate
-            break
-    if directory is None:
-        searched = ", ".join(str(root / args.campaign_id) for root in roots)
-        raise FileNotFoundError(f"campaign {args.campaign_id!r} not found (searched: {searched})")
+    directory = _resolve_campaign_directory(args.campaign_id, roots)
     try:
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     except json.JSONDecodeError as error:
@@ -632,7 +682,7 @@ def _load_handle(args: argparse.Namespace) -> CampaignHandle:
     if not isinstance(manifest, dict):
         raise ValueError(f"invalid campaign manifest in {directory}: expected a JSON object")
     profile = _profile_for_control(args, manifest, loaded)
-    return CampaignHandle(campaign_id=args.campaign_id, directory=directory, manifest=manifest, profile=profile)
+    return CampaignHandle(campaign_id=directory.name, directory=directory, manifest=manifest, profile=profile)
 
 
 def _with_no_tui(args: argparse.Namespace) -> tuple[bool, str | None]:
@@ -1020,11 +1070,22 @@ def _cmd_cache(args: argparse.Namespace) -> int:
     handle = _load_handle(args)
     entries = campaign_cache_entries(handle.directory, handle.manifest)
     if args.cache_command == "list":
+        phase_names = set(args.phases) if args.phases else None
+        experiments = set(args.experiments) if args.experiments else None
+        key = args.key
+        entries = [
+            entry
+            for entry in entries
+            if (phase_names is None or entry.phase in phase_names)
+            and (experiments is None or entry.experiment in experiments)
+            and (not key or entry.key.startswith(key))
+        ]
         if args.as_json:
             print(
                 json.dumps(
                     [
                         {
+                            "phase": entry.phase,
                             "experiment": entry.experiment,
                             "key": entry.key,
                             "path": str(entry.path),
@@ -1043,8 +1104,8 @@ def _cmd_cache(args: argparse.Namespace) -> int:
             total = sum(entry.bytes for entry in entries)
             print(f"{len(entries)} cached job(s) · {total / 1024 / 1024:.2f} MB (raw {total} bytes)")
         return 0
-    if not args.older_than and not args.experiments and not args.stale:
-        raise ValueError("cache clean requires at least one of --older-than, --experiment or --stale")
+    if not args.older_than and not args.phases and not args.experiments and not args.stale:
+        raise ValueError("cache clean requires at least one of --older-than, --phase, --experiment or --stale")
     stale: dict[str, set[str]] | None = None
     if args.stale:
         definition = handle.manifest.get("definition")
@@ -1055,6 +1116,7 @@ def _cmd_cache(args: argparse.Namespace) -> int:
     selected, removed_bytes = clean_cache(
         entries,
         older_than_days=args.older_than,
+        phases=args.phases,
         experiments=args.experiments,
         stale_keys=stale,
         dry_run=args.dry_run,

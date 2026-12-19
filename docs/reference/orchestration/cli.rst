@@ -113,10 +113,14 @@ pause/cancel are cooperative before the next job.
 ``krum cache list|clean CAMPAIGN_ID``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-``list`` prints cached folders with status, size and age; ``--json`` for
-machine output. ``clean`` requires at least one of ``--older-than DAYS``,
-``--experiment NAME`` (repeatable), ``--stale``; add ``--dry-run`` to preview.
-Only folders inside stores recorded in the manifest are considered.
+``list`` prints every cached folder across all phases and experiments with
+phase, experiment, status, size and age. Filter with ``--phase NAME``,
+``--experiment NAME`` (repeatable) or ``--key PREFIX``; ``--json`` for machine
+output. ``clean`` requires at least one of ``--older-than DAYS``,
+``--phase NAME``, ``--experiment NAME`` (repeatable) or ``--stale``; add
+``--dry-run`` to preview. Only folders inside stores recorded in the manifest
+are considered. Campaign commands accepting ``CAMPAIGN_ID`` also resolve a
+unique id prefix or unique manifest title.
 
 ``krum profiles list|show``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^

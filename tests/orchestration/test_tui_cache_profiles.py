@@ -11,6 +11,7 @@ from pathlib import Path
 
 from krum import __version__
 from krum.orchestration import Campaign, Experiment, Metric, Orchestrator, Phase
+from krum.orchestration.campaign.cache import campaign_cache_entries
 from krum.orchestration.cli import main
 from krum.orchestration.plan import build_plan
 from krum.orchestration.progress import Failure, PlainProgress, RichProgress
@@ -347,6 +348,68 @@ class CacheCliTest(unittest.TestCase):
         )
         plan = build_plan(campaign)
         self.assertEqual(plan.experiments[0].estimated_seconds, 7.0)  # type: ignore[union-attr]
+
+    def test_cache_list_filters_phases_experiments_keys_and_titles(self) -> None:
+        """Cache list covers whole campaigns and filters by phase, experiment, key or title."""
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(main(["cache", "list", "c1", "--root", str(self.campaigns), "--json"]), 0)
+        entries = json.loads(output.getvalue())
+        self.assertEqual(len(entries), 2)
+        self.assertEqual({entry["phase"] for entry in entries}, {"phase"})
+        self.assertEqual({entry["experiment"] for entry in entries}, {"exp"})
+        # Campaign title resolves uniquely to this campaign directory.
+        title_output = io.StringIO()
+        with contextlib.redirect_stdout(title_output):
+            self.assertEqual(main(["cache", "list", "tui-cache", "--root", str(self.campaigns), "--json"]), 0)
+        self.assertEqual(len(json.loads(title_output.getvalue())), 2)
+        phase_output = io.StringIO()
+        with contextlib.redirect_stdout(phase_output):
+            self.assertEqual(
+                main(["cache", "list", "c1", "--root", str(self.campaigns), "--phase", "phase", "--json"]),
+                0,
+            )
+        self.assertEqual(len(json.loads(phase_output.getvalue())), 2)
+        other_output = io.StringIO()
+        with contextlib.redirect_stdout(other_output):
+            self.assertEqual(
+                main(["cache", "list", "c1", "--root", str(self.campaigns), "--phase", "other", "--json"]),
+                0,
+            )
+        self.assertEqual(json.loads(other_output.getvalue()), [])
+        key_prefix = entries[0]["key"][:8]
+        key_output = io.StringIO()
+        with contextlib.redirect_stdout(key_output):
+            self.assertEqual(
+                main(["cache", "list", "c1", "--root", str(self.campaigns), "--key", key_prefix, "--json"]),
+                0,
+            )
+        keyed = json.loads(key_output.getvalue())
+        self.assertEqual(len(keyed), 1)
+        self.assertEqual(keyed[0]["key"], entries[0]["key"])
+        text_output = io.StringIO()
+        with contextlib.redirect_stdout(text_output):
+            self.assertEqual(main(["cache", "list", "c1", "--root", str(self.campaigns)]), 0)
+        self.assertIn("phase", text_output.getvalue())
+        self.assertIn("exp", text_output.getvalue())
+        store_a, store_b = self.root / "store-a", self.root / "store-b"
+        (store_a / "aaaa").mkdir(parents=True)
+        (store_b / "bbbb").mkdir(parents=True)
+        manifest = {
+            "phases": [
+                {"name": "one", "experiments": [{"name": "e1", "store": str(store_a)}]},
+                {"name": "two", "experiments": [{"name": "e2", "store": str(store_b)}]},
+            ]
+        }
+        all_entries = campaign_cache_entries(self.root, manifest)
+        self.assertEqual([(entry.phase, entry.experiment) for entry in all_entries], [("one", "e1"), ("two", "e2")])
+        clean_output = io.StringIO()
+        with contextlib.redirect_stdout(clean_output):
+            self.assertEqual(
+                main(["cache", "clean", "c1", "--root", str(self.campaigns), "--phase", "phase", "--dry-run"]),
+                0,
+            )
+        self.assertIn("would remove 2", clean_output.getvalue())
 
     def test_cache_list_clean_older_and_stale(self) -> None:
         """Cache list reports entries; clean filters by stale, experiment and age."""

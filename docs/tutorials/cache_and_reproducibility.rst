@@ -70,12 +70,16 @@ Reproducibility rules of thumb
 Cleaning the cache safely
 -------------------------
 
-Manifests record each experiment's store path. ``krum cache list`` reports all
-job folders across those stores with status, size and age:
+Manifests record each phase's experiments and their store paths. ``krum cache
+list`` reports all job folders across those stores, with phase, experiment,
+status, size and age. The campaign argument can be an exact campaign id, a
+unique id prefix or a unique manifest title:
 
 .. code-block:: bash
 
    uv run krum cache list <campaign-id>
+   uv run krum cache list <campaign-id> --phase theory --experiment e1
+   uv run krum cache list <campaign-id> --key 4ec6d2f4
    uv run krum cache list <campaign-id> --json
 
 ``clean`` requires an explicit selector and never deletes outside the
@@ -85,7 +89,7 @@ recorded stores:
 
    # Inspect first
    uv run krum cache clean <campaign-id> --older-than 30 --dry-run
-   uv run krum cache clean <campaign-id> --experiment e1 --dry-run
+   uv run krum cache clean <campaign-id> --phase theory --experiment e1 --dry-run
 
    # Only stale keys: reload definition and compare with current plan
    uv run krum cache clean <campaign-id> --stale --dry-run

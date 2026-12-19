@@ -17,6 +17,7 @@ __all__ = ["CacheEntry", "campaign_cache_entries", "clean_cache", "current_keys_
 class CacheEntry:
     """One job folder inside an experiment's store."""
 
+    phase: str
     experiment: str
     store: Path
     key: str
@@ -57,10 +58,11 @@ def campaign_cache_entries(directory: Path | str, manifest: Mapping[str, Any]) -
     """List all cached job folders recorded by a campaign manifest."""
     now = time()
     entries: list[CacheEntry] = []
-    seen: set[tuple[Path, str]] = set()
+    seen: set[tuple[Path, str, str]] = set()
     for phase in manifest.get("phases") or []:
         if not isinstance(phase, Mapping):
             continue
+        phase_name = str(phase.get("name") or "phase")
         for experiment in phase.get("experiments") or []:
             if not isinstance(experiment, Mapping):
                 continue
@@ -74,7 +76,7 @@ def campaign_cache_entries(directory: Path | str, manifest: Mapping[str, Any]) -
             for folder in sorted(store.iterdir()):
                 if not folder.is_dir() or folder.name.startswith("."):
                     continue
-                marker = (folder.resolve(), name)
+                marker = (folder.resolve(), phase_name, name)
                 if marker in seen:
                     continue
                 seen.add(marker)
@@ -85,6 +87,7 @@ def campaign_cache_entries(directory: Path | str, manifest: Mapping[str, Any]) -
                     mtime = 0.0
                 entries.append(
                     CacheEntry(
+                        phase=phase_name,
                         experiment=name,
                         store=store,
                         key=folder.name,
@@ -95,7 +98,7 @@ def campaign_cache_entries(directory: Path | str, manifest: Mapping[str, Any]) -
                         age_seconds=max(0.0, now - mtime),
                     )
                 )
-    entries.sort(key=lambda entry: (entry.experiment, -entry.mtime))
+    entries.sort(key=lambda entry: (entry.phase, entry.experiment, -entry.mtime))
     return entries
 
 
@@ -133,16 +136,20 @@ def clean_cache(
     entries: Iterable[CacheEntry],
     *,
     older_than_days: float | None = None,
+    phases: Iterable[str] | None = None,
     experiments: Iterable[str] | None = None,
     stale_keys: Mapping[str, set[str]] | None = None,
     dry_run: bool = False,
 ) -> tuple[list[CacheEntry], int]:
     """Remove matching cache folders; return what was (or would be) removed."""
+    phase_names = set(phases) if phases else None
     names = set(experiments) if experiments else None
     cutoff = older_than_days * 86400.0 if older_than_days is not None else None
     selected: list[CacheEntry] = []
     for entry in entries:
         if cutoff is not None and entry.age_seconds < cutoff:
+            continue
+        if phase_names is not None and entry.phase not in phase_names:
             continue
         if names is not None and entry.experiment not in names:
             continue
@@ -168,6 +175,6 @@ def format_cache_entry(entry: CacheEntry) -> str:
     """Render one cache entry as a line for CLI output."""
     days = entry.age_seconds / 86400.0
     return (
-        f"{entry.experiment:<24} {entry.status:<7} {entry.key[:16]} "
+        f"{entry.phase:<16} {entry.experiment:<24} {entry.status:<7} {entry.key[:16]} "
         f"{_format_bytes(entry.bytes):>10} {days:6.1f}d  {entry.path}"
     )

@@ -339,17 +339,22 @@ Cache inspection and pruning:
 .. code-block:: bash
 
    uv run krum cache list <campaign-id>
+   uv run krum cache list <campaign-id> --phase theory --experiment e1
+   uv run krum cache list tui-cache --key 4ec6d2f4
    uv run krum cache list <campaign-id> --json
    uv run krum cache clean <campaign-id> --dry-run --older-than 30
-   uv run krum cache clean <campaign-id> --experiment e1 --dry-run
+   uv run krum cache clean <campaign-id> --phase theory --experiment e1 --dry-run
    uv run krum cache clean <campaign-id> --stale --dry-run
 
-``cache list`` shows every job folder across the campaign's independent
-stores with status, size and age. ``cache clean`` requires an explicit selector
-(``--older-than DAYS``, ``--experiment NAME`` or ``--stale``), supports
-``--dry-run``, and only removes folders inside the stores recorded in the
-manifest. ``--stale`` reloads the definition and removes keys no longer
-present in the current plan.
+``cache list`` shows every job folder across all phases and experiments of
+the campaign, with phase, experiment, status, size and age; filter with
+``--phase``, ``--experiment`` or ``--key`` prefix. The campaign argument can
+also be a unique id prefix or unique campaign title. ``cache clean`` requires
+an explicit selector (``--older-than DAYS``, ``--phase NAME``,
+``--experiment NAME`` or ``--stale``), supports ``--dry-run``, and only
+removes folders inside the stores recorded in the manifest. ``--stale``
+reloads the definition and removes keys no longer present in the current
+plan.
 
 Slurm and Jean Zay
 ------------------
