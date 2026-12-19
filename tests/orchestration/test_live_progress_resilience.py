@@ -1,4 +1,4 @@
-"""Tests for Lot 4: metric progress, keep-going, heartbeats and Slurm retry/sacct."""
+"""Tests for live metric progress, keep-going, heartbeats and Slurm retry/sacct."""
 
 import contextlib
 import io
@@ -65,7 +65,7 @@ def metric_job(seed: int) -> None:
 
 def failing_job(seed: int) -> None:
     """Always fail."""
-    raise RuntimeError("lot4 boom")
+    raise RuntimeError("simulated job failure")
 
 
 def _write_slurm_config(root: Path) -> Path:
@@ -103,13 +103,13 @@ def _write_definition(root: Path, *, fail_first: bool = False) -> Path:
         "        return orch",
         "    return _build",
         "def campaign() -> Campaign:",
-        "    return Campaign('lot4', [Phase('phase', [",
+        "    return Campaign('live-progress', [Phase('phase', [",
         "        Experiment('bad' if True else 'x', build('bad')),",
         "        Experiment('good', build('good')),",
         "    ])])",
     ]
     if not fail_first:
-        lines[-1] = "    return Campaign('lot4', [Phase('phase', [Experiment('good', build('good'))])])"
+        lines[-1] = "    return Campaign('live-progress', [Phase('phase', [Experiment('good', build('good'))])])"
         lines.pop(-2)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
@@ -120,7 +120,7 @@ class MetricProgressTest(unittest.TestCase):
 
     def setUp(self) -> None:
         """Create a temporary workspace."""
-        self.root = Path(tempfile.mkdtemp(prefix="krum-lot4-"))
+        self.root = Path(tempfile.mkdtemp(prefix="krum-progress-resilience-"))
 
     def test_inline_metric_progress(self) -> None:
         """Inline jobs forward Metric.push values to Progress.metric."""
@@ -161,7 +161,7 @@ class KeepGoingTest(unittest.TestCase):
 
     def setUp(self) -> None:
         """Create a temporary keep-going workspace."""
-        self.root = Path(tempfile.mkdtemp(prefix="krum-lot4-keep-"))
+        self.root = Path(tempfile.mkdtemp(prefix="krum-keep-going-"))
 
     def _campaign(self) -> Campaign:
         def fail_build() -> Orchestrator:
@@ -208,12 +208,12 @@ class KeepGoingTest(unittest.TestCase):
             progress.close()
 
 
-class SlurmLot4Test(unittest.TestCase):
+class SlurmResilienceTest(unittest.TestCase):
     """Test heartbeat files, sacct fallback status and Slurm retry submission."""
 
     def setUp(self) -> None:
         """Create a temporary Slurm workspace."""
-        self.root = Path(tempfile.mkdtemp(prefix="krum-lot4-slurm-"))
+        self.root = Path(tempfile.mkdtemp(prefix="krum-slurm-resilience-"))
         self.config = _write_slurm_config(self.root)
         self.profile = load_config(self.config).profiles["slurm"]
         self.campaigns = self.root / "campaigns"

@@ -2,7 +2,7 @@
 
 Date: 2026-12-19
 
-Status: accepted; Lot 2 implemented
+Status: accepted; TUI, cache and profile tooling implemented
 
 ## Context
 
@@ -115,7 +115,7 @@ Implemented:
 - manifest `store`, metadata fields, `expected_seconds` planning fallback;
 - TUI keys `j/k`, `Enter`, `/`, `y`, `space`, `o`; OSC title; `--bell`;
   `NO_COLOR`-aware plain fallback; compact help update;
-- tests in `tests/orchestration/test_ui_lot2.py`.
+- tests in `tests/orchestration/test_tui_cache_profiles.py`.
 
 Next (Lot 3+):
 

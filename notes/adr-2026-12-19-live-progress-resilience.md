@@ -2,7 +2,7 @@
 
 Date: 2026-12-19
 
-Status: accepted; Lot 4 implemented
+Status: accepted; live progress and resilience implemented
 
 ## Context
 
@@ -111,7 +111,7 @@ new API: existing simulations that push metrics get live progress for free.
 - `RichProgress` `s` skip + shortcut help; `watch` `job_progress` replay;
 - `SlurmBackend` `sacct` fallback and heartbeat status; worker heartbeat;
 - `krum retry` Slurm subset resubmission and `--detach`;
-- `tests/orchestration/test_lot4.py` covering inline/subprocess/campaign metric
+- `tests/orchestration/test_live_progress_resilience.py` covering inline/subprocess/campaign metric
   progress, keep-going, interactive skip, heartbeat/finalizer, sacct fallback
   and Slurm retry.
 

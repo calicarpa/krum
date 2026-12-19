@@ -1,4 +1,4 @@
-"""Tests for Lot 2: TUI navigation/search, cache tools, profiles and doctor."""
+"""Tests for TUI navigation/search, cache tools, profiles and doctor."""
 
 import contextlib
 import io
@@ -42,7 +42,7 @@ def _write_definition(directory: Path) -> Path:
             "    orch.run(job, seed=2)",
             "    return orch",
             "def campaign() -> Campaign:",
-            "    return Campaign('lot2', [Phase('phase', [Experiment('exp', build, description='demo', tags=('fast',), expected_seconds=2.0)])])",
+            "    return Campaign('tui-cache', [Phase('phase', [Experiment('exp', build, description='demo', tags=('fast',), expected_seconds=2.0)])])",
         ])
         + "\n",
         encoding="utf-8",
@@ -50,7 +50,7 @@ def _write_definition(directory: Path) -> Path:
     return path
 
 
-class TuiLot2Test(unittest.TestCase):
+class TuiControlsTest(unittest.TestCase):
     """Test keyboard navigation, log search, pause, title and copy."""
 
     def _progress(self) -> RichProgress:
@@ -258,7 +258,7 @@ class CacheCliTest(unittest.TestCase):
 
     def setUp(self) -> None:
         """Run a small campaign once for cache and metadata tests."""
-        self.root = Path(tempfile.mkdtemp(prefix="krum-lot2-"))
+        self.root = Path(tempfile.mkdtemp(prefix="krum-tui-cache-"))
         self.definition = _write_definition(self.root)
         self.campaigns = self.root / "campaigns"
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):

@@ -167,7 +167,7 @@ Implemented:
   fake sbatch/scancel/scontrol/squeue, real worker+finalizer event flow, CLI
   dry-run).
 
-Next (Lot 4+):
+Next:
 
 - automatic intra-job metric progress via `Metric.push` and subprocess IPC;
 - `--keep-going`/skip-failed and attempt history;
