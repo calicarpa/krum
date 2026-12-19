@@ -335,8 +335,8 @@ class Orchestrator:
             draws nothing, and a stream draws there whatever it is, so a sweep
             can be watched in a file. Pass a
             :class:`~krum.orchestration.progress.Progress` to bring your own
-            display; it then owns its own totals. Best-effort throughout: no
-            hard dependency, and no escape codes unless asked for (see
+            display; it then owns its own totals. The display degrades to a
+            plain line on narrow or non-interactive streams (see
             :mod:`krum.orchestration.progress`).
     """
 

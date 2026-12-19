@@ -3,12 +3,7 @@
 from __future__ import annotations
 
 import json
-import os
-import re
-import time
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from ..backends import (
     CampaignControl,
@@ -18,7 +13,15 @@ from ..backends import (
     get_backend,
 )
 from ..config import Profile, resolve_profile
-from .campaign import Campaign, CampaignEvent, JsonlEventSink, _json_safe, _new_campaign_id
+from .campaign import (
+    Campaign,
+    JsonlEventSink,
+    _emit_event,
+    _initial_state,
+    _manifest_document,
+    _prepare_campaign,
+    _resolve_campaign_id,
+)
 
 __all__ = ["submit_campaign"]
 
@@ -42,89 +45,40 @@ def submit_campaign(
     submit = getattr(backend, "submit", None)
     if not callable(submit):
         raise ValueError(f"backend {profile.backend!r} does not support submit")
-    selected = campaign._select(phases, experiments)
-    prepared: list[tuple[str, list[tuple[Any, Any, list[Any]]]]] = []
-    for phase_name, phase_experiments in selected:
-        built = []
-        for experiment in phase_experiments:
-            orchestrator = experiment.build()
-            built.append((experiment, orchestrator, orchestrator.plan(force)))
-        prepared.append((phase_name, built))
+    prepared = _prepare_campaign(campaign, phases, experiments, force)
     total_jobs = sum(len(plan) for _, stages in prepared for _, _, plan in stages)
     total_runs = sum(sum(1 for decision in plan if decision.runs) for _, stages in prepared for _, _, plan in stages)
-    campaign_id = campaign_id or _new_campaign_id(campaign.title)
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", campaign_id):
-        raise ValueError(f"invalid campaign id: {campaign_id!r}")
+    campaign_id = _resolve_campaign_id(campaign_id, campaign.title)
     definition_path = Path(definition).resolve()
     campaign_root = Path(root) if root is not None else (profile.campaign_dir or campaign.root)
     directory = campaign_root / campaign_id
     events_dir = directory / "events"
     events_dir.mkdir(parents=True, exist_ok=True)
     (directory / "logs").mkdir(parents=True, exist_ok=True)
-    manifest = {
-        "schema": 1,
-        "campaign": campaign_id,
-        "title": campaign.title,
-        "backend": profile.backend,
-        "profile": profile.name,
-        "definition": str(definition_path),
-        "created": datetime.now(timezone.utc).isoformat(),
-        "phases": [
-            {
-                "name": phase_name,
-                "experiments": [
-                    {
-                        "name": experiment.name,
-                        "description": experiment.description,
-                        "tags": list(experiment.tags),
-                        "expected_seconds": experiment.expected_seconds,
-                        "store": str(orchestrator.store.root),
-                        "jobs": len(plan),
-                        "runs": sum(1 for decision in plan if decision.runs),
-                        "resources": _json_safe(dict(experiment.resources)),
-                    }
-                    for experiment, orchestrator, plan in stages
-                ],
-            }
-            for phase_name, stages in prepared
-        ],
-    }
+    manifest = _manifest_document(campaign, campaign_id, profile.backend, profile.name, str(definition_path), prepared)
     (directory / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     control = CampaignControl(directory)
-    control.reset({
-        "campaign": campaign_id,
-        "title": campaign.title,
-        "backend": profile.backend,
-        "profile": profile.name,
-        "status": "submitted",
-        "paused": False,
-        "pid": os.getpid(),
-        "phase": None,
-        "experiment": None,
-        "current_job": None,
-        "completed": 0,
-        "total_jobs": total_jobs,
-        "total_runs": total_runs,
-        "runs_done": 0,
-        "cached": 0,
-        "failed": 0,
-        "elapsed": 0.0,
-        "started": time.time(),
-    })
+    control.reset(
+        _initial_state(
+            campaign,
+            campaign_id,
+            profile.backend,
+            profile.name,
+            status="submitted",
+            total_jobs=total_jobs,
+            total_runs=total_runs,
+        )
+    )
     sink = JsonlEventSink(events_dir / "campaign.jsonl")
     try:
-        sink.emit(
-            CampaignEvent(
-                kind="campaign_started",
-                campaign=campaign_id,
-                timestamp=time.time(),
-                data={
-                    "title": campaign.title,
-                    "total_jobs": total_jobs,
-                    "total_runs": total_runs,
-                    "phases": [name for name, _ in prepared],
-                },
-            )
+        _emit_event(
+            sink,
+            campaign_id,
+            "campaign_started",
+            title=campaign.title,
+            total_jobs=total_jobs,
+            total_runs=total_runs,
+            phases=[name for name, _ in prepared],
         )
     finally:
         sink.close()

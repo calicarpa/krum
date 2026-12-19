@@ -153,5 +153,6 @@ __all__ = [
     "register_backend",
     "resolve_profile",
     "static_key",
-    "watch_campaign", "owned_for",
+    "watch_campaign",
+    "owned_for",
 ]

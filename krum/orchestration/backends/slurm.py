@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import shlex
 import subprocess
 import sys
@@ -12,15 +11,12 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from ..campaign.campaign import _slugify
 from ..campaign.report import build_report
 from ..config import Profile
 from . import CampaignControl, CampaignHandle, SubmissionRequest
 
 __all__ = ["SlurmBackend"]
-
-
-def _slug(text: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-._") or "exp"
 
 
 def _run_command(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -33,10 +29,7 @@ class SlurmBackend:
 
     name = "slurm"
 
-    def _worker_argv(self, request_or_profile: SubmissionRequest | Any) -> list[str]:
-        profile = (
-            request_or_profile.profile if isinstance(request_or_profile, SubmissionRequest) else request_or_profile
-        )
+    def _worker_argv(self, profile: Profile) -> list[str]:
         override = profile.option("worker_command")
         if override is not None:
             if isinstance(override, str):
@@ -96,16 +89,13 @@ class SlurmBackend:
 
     def _script(
         self,
-        request_or_profile: SubmissionRequest | Any,
+        profile: Profile,
         *,
         job_name: str,
         log_file: Path,
         dependency: str | None,
         worker_args: Sequence[str],
     ) -> str:
-        profile = (
-            request_or_profile.profile if isinstance(request_or_profile, SubmissionRequest) else request_or_profile
-        )
         lines = [
             "#!/bin/bash",
             *self._sbatch_lines(profile, job_name=job_name, log_file=log_file, dependency=dependency),
@@ -158,11 +148,11 @@ class SlurmBackend:
             if previous_ids:
                 dependency: str | None = f"afterok:{':'.join(previous_ids)}"
             elif previous_phase is not None and request.dry_run:
-                dependency = f"afterok:<jobs-from-{_slug(previous_phase)}>"
+                dependency = f"afterok:<jobs-from-{_slugify(previous_phase)}>"
             else:
                 dependency = None
             for experiment in phase.experiments:
-                name = f"{_slug(phase.name)}--{_slug(experiment.name)}"
+                name = f"{_slugify(phase.name)}--{_slugify(experiment.name)}"
                 script_path = scripts_dir / f"{name}.sh"
                 log_file = logs_dir / f"{name}.out"
                 worker_args = [
@@ -219,7 +209,7 @@ class SlurmBackend:
         else:
             finalizer_dependency = None
         finalizer = self._script(
-            request,
+            request.profile,
             job_name="krum-finalize",
             log_file=finalizer_log,
             dependency=finalizer_dependency,
@@ -330,11 +320,6 @@ class SlurmBackend:
                         if len(parts) >= 4 and parts[3] != "N/A":
                             details["gres"] = " ".join(parts[3:])
                         scheduler_details[job_id] = details
-            if result.returncode == 0:
-                for line in result.stdout.splitlines():
-                    parts = line.split()
-                    if len(parts) >= 2:
-                        scheduler_states[parts[0]] = parts[1]
             missing = [job_id for job_id in ids if job_id not in scheduler_states]
             if missing:
                 sacct = str(self._option(handle.profile, "sacct", "sacct"))

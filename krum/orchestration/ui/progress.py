@@ -1563,14 +1563,11 @@ def make_progress(total: int, runs_total: int, *, stream: TextIO | None = None) 
             ``None`` disables the display.
 
     Returns:
-        A no-op without a stream, a rich interactive panel on a wide terminal
-        when ``rich`` is importable, and a plain ANSI line otherwise.
+        A no-op without a stream, a rich interactive panel on a wide terminal,
+        and a plain ANSI line otherwise.
     """
     if stream is None:
         return NullProgress()
     if not _tui_allowed(stream):
         return PlainProgress(total, runs_total, stream=stream)
-    try:
-        return RichProgress(total, runs_total, stream=stream)
-    except ImportError:
-        return PlainProgress(total, runs_total, stream=stream)
+    return RichProgress(total, runs_total, stream=stream)

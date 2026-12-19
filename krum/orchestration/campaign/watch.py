@@ -10,6 +10,7 @@ from pathlib import Path
 from time import perf_counter
 from typing import Any
 
+from ..core.live import read_complete_lines
 from ..ui.progress import Failure, Progress, make_progress, progress_stream
 from .campaign import CampaignEvent
 from .report import build_report
@@ -31,35 +32,15 @@ class EventTailer:
             return []
         events: list[CampaignEvent] = []
         for path in sorted(self.events_dir.glob("*.jsonl")):
-            name = path.name
-            try:
-                size = path.stat().st_size
-            except OSError:
+            offset = self._offsets.get(path.name, 0)
+            new_offset, lines = read_complete_lines(path, offset)
+            if new_offset == offset and not lines:
                 continue
-            offset = self._offsets.get(name, 0)
-            if size < offset:
-                offset = 0
-            if size == offset:
-                continue
-            try:
-                with path.open("rb") as handle:
-                    handle.seek(offset)
-                    data = handle.read()
-            except OSError:
-                continue
-            if not data:
-                continue
-            last_newline = data.rfind(b"\n")
-            if last_newline < 0:
-                continue
-            complete = data[: last_newline + 1]
-            self._offsets[name] = offset + len(complete)
-            for raw_line in complete.splitlines():
-                if not raw_line.strip():
-                    continue
+            self._offsets[path.name] = new_offset
+            for line in lines:
                 try:
-                    events.append(CampaignEvent.from_json(raw_line.decode("utf-8")))
-                except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError):
+                    events.append(CampaignEvent.from_json(line))
+                except (json.JSONDecodeError, KeyError, TypeError, ValueError):
                     continue
         events.sort(key=lambda event: event.timestamp)
         return events
@@ -128,114 +109,100 @@ def watch_campaign(
     if hasattr(ui, "summary_title"):
         _set_attr(ui, "summary_title", f"Campaign {title} complete")
 
-    started = False
-    remaining = 0
+    finished = False
     tailer = EventTailer(events_dir)
     try:
-        while True:
+        while not finished:
             quit_requested = getattr(ui, "quit_requested", None)
             if callable(quit_requested) and quit_requested():
                 break
             events = tailer.poll()
-            if events:
-                for event in events:
-                    data = event.data
-                    if event.kind == "campaign_started":
-                        if hasattr(ui, "_start"):
-                            _set_attr(ui, "_start", perf_counter() - max(0.0, time.time() - event.timestamp))
-                        started = True
-                        remaining += 1
-                    elif event.kind == "job_started":
-                        key = str(data.get("key") or "")
-                        description = str(data.get("description") or "")
-                        path = Path(data["path"]) if data.get("path") else None
-                        mark = getattr(ui, "mark_running", None)
-                        if callable(mark):
-                            _call_ui(
-                                ui,
-                                "mark_running",
-                                key,
-                                description,
-                                path,
-                                phase=event.phase,
-                                experiment=event.experiment,
-                                host=data.get("host"),
-                                slurm_job_id=data.get("slurm_job_id"),
-                                gpus=data.get("gpus"),
-                            )
-                        else:
-                            _call_ui(ui, "describe", description)
-                    elif event.kind == "job_cached":
-                        key = str(data.get("key") or "")
-                        description = str(data.get("description") or "")
+            for event in events:
+                data = event.data
+                if event.kind == "campaign_started":
+                    if hasattr(ui, "_start"):
+                        _set_attr(ui, "_start", perf_counter() - max(0.0, time.time() - event.timestamp))
+                elif event.kind == "job_started":
+                    key = str(data.get("key") or "")
+                    description = str(data.get("description") or "")
+                    path = Path(data["path"]) if data.get("path") else None
+                    mark = getattr(ui, "mark_running", None)
+                    if callable(mark):
                         _call_ui(
                             ui,
-                            "mark_cached",
+                            "mark_running",
                             key,
                             description,
+                            path,
                             phase=event.phase,
                             experiment=event.experiment,
+                            host=data.get("host"),
+                            slurm_job_id=data.get("slurm_job_id"),
+                            gpus=data.get("gpus"),
                         )
-                        _call_ui(ui, "advance", ran=False, description=description, key=key)
-                    elif event.kind == "job_done":
+                    else:
+                        _call_ui(ui, "describe", description)
+                elif event.kind == "job_cached":
+                    key = str(data.get("key") or "")
+                    description = str(data.get("description") or "")
+                    _call_ui(
+                        ui,
+                        "mark_cached",
+                        key,
+                        description,
+                        phase=event.phase,
+                        experiment=event.experiment,
+                    )
+                    _call_ui(ui, "advance", ran=False, description=description, key=key)
+                elif event.kind == "job_done":
+                    _call_ui(
+                        ui,
+                        "advance",
+                        ran=True,
+                        rerun=bool(data.get("rerun")),
+                        duration=float(data.get("seconds") or 0.0),
+                        description=str(data.get("description") or ""),
+                        key=str(data.get("key") or ""),
+                    )
+                elif event.kind == "job_failed":
+                    raw_params = data.get("params")
+                    params = dict(raw_params) if isinstance(raw_params, dict) else {}
+                    raw_path = data.get("path")
+                    failure = Failure(
+                        key=str(data.get("key") or ""),
+                        params=params,
+                        error=str(data.get("error") or "job failed"),
+                        path=Path(raw_path) if raw_path else None,
+                        campaign=event.campaign,
+                        phase=event.phase,
+                        experiment=event.experiment,
+                    )
+                    ui.fail(failure)
+                elif event.kind == "job_retry":
+                    _call_ui(ui, "retry_job", str(data.get("key") or ""))
+                elif event.kind == "job_progress":
+                    key = str(data.get("key") or "")
+                    job_metric = getattr(ui, "job_metric", None)
+                    if callable(job_metric) and key:
+                        job_metric(key, data.get("name"), data.get("step"), data.get("value"))
+                    else:
                         _call_ui(
                             ui,
-                            "advance",
-                            ran=True,
-                            rerun=bool(data.get("rerun")),
-                            duration=float(data.get("seconds") or 0.0),
-                            description=str(data.get("description") or ""),
-                            key=str(data.get("key") or ""),
+                            "metric",
+                            data.get("name"),
+                            data.get("step"),
+                            data.get("value"),
+                            key=key or None,
                         )
-                    elif event.kind == "job_failed":
-                        raw_params = data.get("params")
-                        params = dict(raw_params) if isinstance(raw_params, dict) else {}
-                        raw_path = data.get("path")
-                        failure = Failure(
-                            key=str(data.get("key") or ""),
-                            params=params,
-                            error=str(data.get("error") or "job failed"),
-                            path=Path(raw_path) if raw_path else None,
-                            campaign=event.campaign,
-                            phase=event.phase,
-                            experiment=event.experiment,
-                        )
-                        ui.fail(failure)
-                    elif event.kind == "job_retry":
-                        _call_ui(ui, "retry_job", str(data.get("key") or ""))
-                    elif event.kind == "job_progress":
-                        key = str(data.get("key") or "")
-                        job_metric = getattr(ui, "job_metric", None)
-                        if callable(job_metric) and key:
-                            job_metric(key, data.get("name"), data.get("step"), data.get("value"))
-                        else:
-                            _call_ui(
-                                ui,
-                                "metric",
-                                data.get("name"),
-                                data.get("step"),
-                                data.get("value"),
-                                key=key or None,
-                            )
-                    elif event.kind == "log":
-                        _call_ui(ui, "log", str(data.get("line") or ""))
-                    elif event.kind == "campaign_finished":
-                        status = str(data.get("status") or "")
-                        if hasattr(ui, "_start") and data.get("seconds") is not None:
-                            _set_attr(ui, "_start", perf_counter() - float(data["seconds"]))
-                        if status in {"done", "failed", "stopped", "cancelled", "interrupted"}:
-                            remaining = 0
-                        started = True
-                        break
-                if remaining == 0 and started:
-                    # The campaign_finished event was consumed in this batch.
-                    if any(event.kind == "campaign_finished" for event in events):
-                        break
-            if remaining == 0 and started:
-                break
-            if events:
-                continue
-            time.sleep(poll_interval)
+                elif event.kind == "log":
+                    _call_ui(ui, "log", str(data.get("line") or ""))
+                elif event.kind == "campaign_finished":
+                    if hasattr(ui, "_start") and data.get("seconds") is not None:
+                        _set_attr(ui, "_start", perf_counter() - float(data["seconds"]))
+                    finished = True
+                    break
+            if not events:
+                time.sleep(poll_interval)
     finally:
         ui.close()
     return build_report(root)

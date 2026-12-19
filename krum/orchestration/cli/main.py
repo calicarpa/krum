@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import importlib.util
 import json
 import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 from krum import __version__
@@ -18,6 +16,7 @@ from krum import __version__
 from ..backends import CampaignHandle, get_backend
 from ..campaign import Campaign, Phase
 from ..campaign.cache import campaign_cache_entries, clean_cache, current_keys_from_campaign, format_cache_entry
+from ..campaign.loader import load_campaign
 from ..campaign.plan import build_plan, plan_to_dict, render_plan
 from ..campaign.report import build_report, render_html, render_markdown, report_json
 from ..campaign.submit import submit_campaign
@@ -26,35 +25,6 @@ from ..config import Profile, ProfileConfig, load_config, resolve_profile
 from ..core.orchestrator import RunFailed
 
 __all__ = ["load_campaign", "main"]
-
-
-def _module_name(path: Path) -> str:
-    """Build a unique module name for an experiment declaration file."""
-    safe = "".join(character if character.isalnum() else "_" for character in path.stem)
-    return f"_krum_campaign_{safe}"
-
-
-def load_campaign(path: Path | str) -> Campaign:
-    """Load an experiment declaration file and call its ``campaign()`` builder."""
-    file = Path(path).resolve()
-    if not file.is_file():
-        raise FileNotFoundError(f"campaign definition not found: {file}")
-    parent = str(file.parent)
-    if parent not in sys.path:
-        sys.path.insert(0, parent)
-    spec = importlib.util.spec_from_file_location(_module_name(file), file)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load campaign definition: {file}")
-    module: ModuleType = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    builder = getattr(module, "campaign", None)
-    if not callable(builder):
-        raise ValueError(f"{file} must define a callable campaign() returning a Campaign")
-    campaign = builder()
-    if not isinstance(campaign, Campaign):
-        raise ValueError(f"{file}: campaign() must return a krum Campaign instance")
-    return campaign
 
 
 def _add_campaign_config_options(parser: argparse.ArgumentParser) -> None:

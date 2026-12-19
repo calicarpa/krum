@@ -12,6 +12,7 @@ from typing import Any
 __all__ = [
     "ProgressMetric",
     "progress_callback",
+    "read_complete_lines",
     "read_progress_items",
     "report_metric",
     "write_progress_item",
@@ -47,8 +48,8 @@ def write_progress_item(path: Path | str, name: str, step: Any, value: Any) -> N
         handle.flush()
 
 
-def read_progress_items(path: Path | str, offset: int = 0) -> tuple[int, list[tuple[str, Any, Any]]]:
-    """Read complete new progress lines from ``path`` starting at byte ``offset``."""
+def read_complete_lines(path: Path | str, offset: int = 0) -> tuple[int, list[str]]:
+    """Read complete newline-terminated lines appended after byte ``offset``."""
     file = Path(path)
     if not file.is_file():
         return offset, []
@@ -67,12 +68,26 @@ def read_progress_items(path: Path | str, offset: int = 0) -> tuple[int, list[tu
     if last_newline < 0:
         return offset, []
     complete = data[: last_newline + 1]
-    offset += len(complete)
-    items: list[tuple[str, Any, Any]] = []
+    new_offset = offset + len(complete)
+    lines: list[str] = []
     for raw in complete.splitlines():
         try:
-            payload = json.loads(raw.decode("utf-8"))
+            line = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if line.strip():
+            lines.append(line)
+    return new_offset, lines
+
+
+def read_progress_items(path: Path | str, offset: int = 0) -> tuple[int, list[tuple[str, Any, Any]]]:
+    """Read complete new progress lines from ``path`` starting at byte ``offset``."""
+    offset, lines = read_complete_lines(path, offset)
+    items: list[tuple[str, Any, Any]] = []
+    for line in lines:
+        try:
+            payload = json.loads(line)
             items.append((str(payload["name"]), payload.get("step"), payload.get("value")))
-        except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
+        except (json.JSONDecodeError, KeyError, TypeError):
             continue
     return offset, items

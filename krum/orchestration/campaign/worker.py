@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import socket
 import threading
 import time
@@ -17,30 +16,11 @@ from typing import Any
 from ..backends import CampaignControl
 from ..core.orchestrator import RunFailed
 from ..ui.progress import NullProgress
-from .campaign import CampaignEvent, JsonlEventSink, StageProgress, _summary_counts, read_events
+from .campaign import JsonlEventSink, StageProgress, _emit_event, _slugify, _summary_counts, read_events
 from .loader import load_campaign
 from .report import build_report
 
 __all__ = ["finalize_campaign", "main", "run_worker"]
-
-
-def _slug(text: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-._") or "exp"
-
-
-def _emit(
-    sink: JsonlEventSink, campaign: str, kind: str, phase: str | None, experiment: str | None, **data: Any
-) -> None:
-    sink.emit(
-        CampaignEvent(
-            kind=kind,
-            campaign=campaign,
-            timestamp=time.time(),
-            phase=phase,
-            experiment=experiment,
-            data=data,
-        )
-    )
 
 
 def run_worker(campaign_dir: Path | str, definition: Path | str, phase: str, experiment: str) -> int:
@@ -62,10 +42,12 @@ def run_worker(campaign_dir: Path | str, definition: Path | str, phase: str, exp
     total = len(decisions)
     runs = sum(1 for decision in decisions if decision.runs)
     events_dir = root / "events"
-    sink = JsonlEventSink(events_dir / f"{_slug(phase)}--{_slug(experiment)}.jsonl")
+    sink = JsonlEventSink(events_dir / f"{_slugify(phase)}--{_slugify(experiment)}.jsonl")
     campaign_id = root.name
-    _emit(sink, campaign_id, "experiment_started", phase, experiment, total_jobs=total, total_runs=runs)
-    heartbeat_path = root / "heartbeats" / f"{_slug(phase)}--{_slug(experiment)}.json"
+    _emit_event(
+        sink, campaign_id, "experiment_started", phase=phase, experiment=experiment, total_jobs=total, total_runs=runs
+    )
+    heartbeat_path = root / "heartbeats" / f"{_slugify(phase)}--{_slugify(experiment)}.json"
     env = os.environ
     context: dict[str, Any] = {"host": env.get("SLURMD_NODENAME") or socket.gethostname()}
     for event_key, env_key in (
@@ -107,75 +89,34 @@ def run_worker(campaign_dir: Path | str, definition: Path | str, phase: str, exp
     stage = StageProgress(
         ui, sink, campaign_id, phase, experiment, total, runs, None, None, 0, 1, event_context=context
     )
+
+    def finish(status: str, *, summary: Any = None, error: str | None = None) -> None:
+        data: dict[str, Any] = {"status": status, "seconds": perf_counter() - started}
+        if summary is not None:
+            data.update(_summary_counts(summary))
+        if error is not None:
+            data["error"] = error
+        _emit_event(sink, campaign_id, "experiment_finished", phase=phase, experiment=experiment, **data)
+
     try:
         try:
             summary = orchestrator.drain(progress=stage)
         except RunFailed as error:
-            summary = error.summary
-            seconds = perf_counter() - started
-            _emit(
-                sink,
-                campaign_id,
-                "experiment_finished",
-                phase,
-                experiment,
-                status="failed",
-                seconds=seconds,
-                error=str(error),
-                **_summary_counts(summary),
-            )
+            finish("failed", summary=error.summary, error=str(error))
             return 1
-        seconds = perf_counter() - started
         if summary.pending:
-            _emit(
-                sink,
-                campaign_id,
-                "experiment_finished",
-                phase,
-                experiment,
-                status="stopped",
-                seconds=seconds,
-                **_summary_counts(summary),
-            )
+            finish("stopped", summary=summary)
             return 1
         if selected.finalize is not None:
             try:
                 selected.finalize(orchestrator)
             except Exception as error:
-                _emit(
-                    sink,
-                    campaign_id,
-                    "experiment_finished",
-                    phase,
-                    experiment,
-                    status="failed",
-                    seconds=seconds,
-                    error=f"finalize failed: {error}",
-                    **_summary_counts(summary),
-                )
+                finish("failed", summary=summary, error=f"finalize failed: {error}")
                 return 1
-        _emit(
-            sink,
-            campaign_id,
-            "experiment_finished",
-            phase,
-            experiment,
-            status="done",
-            seconds=seconds,
-            **_summary_counts(summary),
-        )
+        finish("done", summary=summary)
         return 0
     except BaseException as error:
-        _emit(
-            sink,
-            campaign_id,
-            "experiment_finished",
-            phase,
-            experiment,
-            status="failed",
-            seconds=perf_counter() - started,
-            error=f"{type(error).__name__}: {error}",
-        )
+        finish("failed", error=f"{type(error).__name__}: {error}")
         return 1
     finally:
         stop_heartbeat.set()
@@ -205,12 +146,10 @@ def finalize_campaign(campaign_dir: Path | str) -> int:
     totals = report.get("totals") or {}
     campaign_sink = JsonlEventSink(events_dir / "campaign.jsonl")
     try:
-        _emit(
+        _emit_event(
             campaign_sink,
             str(report.get("campaign") or root.name),
             "campaign_finished",
-            None,
-            None,
             status=status,
             seconds=seconds,
             done=int(totals.get("done") or 0),

@@ -168,6 +168,125 @@ def _new_campaign_id(title: str) -> str:
     return f"{_slugify(title, 24)}-{stamp}-{secrets.token_hex(2)}"
 
 
+def _resolve_campaign_id(campaign_id: str | None, title: str) -> str:
+    """Validate an explicit campaign id or generate one from the title."""
+    resolved = campaign_id or _new_campaign_id(title)
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", resolved):
+        raise ValueError(f"invalid campaign id: {resolved!r}")
+    return resolved
+
+
+def _emit_event(
+    sink: EventSink,
+    campaign_id: str,
+    kind: str,
+    *,
+    phase: str | None = None,
+    experiment: str | None = None,
+    **data: Any,
+) -> None:
+    """Emit one campaign event with JSON-safe details."""
+    sink.emit(
+        CampaignEvent(
+            kind=kind,
+            campaign=campaign_id,
+            timestamp=time.time(),
+            phase=phase,
+            experiment=experiment,
+            data=_json_safe(data),
+        )
+    )
+
+
+def _prepare_campaign(
+    campaign: Campaign,
+    phases: Sequence[str] | None,
+    experiments: Sequence[str] | None,
+    force: bool | None,
+) -> list[tuple[str, list[tuple[Experiment, Any, list[Any]]]]]:
+    """Build the selected experiments' orchestrators and plans."""
+    prepared: list[tuple[str, list[tuple[Experiment, Any, list[Any]]]]] = []
+    for phase_name, phase_experiments in campaign._select(phases, experiments):
+        built: list[tuple[Experiment, Any, list[Any]]] = []
+        for experiment in phase_experiments:
+            orchestrator = experiment.build()
+            built.append((experiment, orchestrator, orchestrator.plan(force)))
+        prepared.append((phase_name, built))
+    return prepared
+
+
+def _manifest_document(
+    campaign: Campaign,
+    campaign_id: str,
+    backend: str,
+    profile_name: str,
+    definition_path: str | None,
+    prepared: Sequence[tuple[str, list[tuple[Experiment, Any, list[Any]]]]],
+) -> dict[str, Any]:
+    """Build the manifest persisted in a campaign directory."""
+    return {
+        "schema": 1,
+        "campaign": campaign_id,
+        "title": campaign.title,
+        "backend": backend,
+        "profile": profile_name,
+        "definition": definition_path,
+        "created": datetime.now(timezone.utc).isoformat(),
+        "phases": [
+            {
+                "name": phase_name,
+                "experiments": [
+                    {
+                        "name": experiment.name,
+                        "description": experiment.description,
+                        "tags": list(experiment.tags),
+                        "expected_seconds": experiment.expected_seconds,
+                        "store": str(orchestrator.store.root),
+                        "jobs": len(plan),
+                        "runs": sum(1 for decision in plan if decision.runs),
+                        "resources": _json_safe(dict(experiment.resources)),
+                    }
+                    for experiment, orchestrator, plan in stages
+                ],
+            }
+            for phase_name, stages in prepared
+        ],
+    }
+
+
+def _initial_state(
+    campaign: Campaign,
+    campaign_id: str,
+    backend: str,
+    profile_name: str,
+    *,
+    status: str,
+    total_jobs: int,
+    total_runs: int,
+) -> dict[str, Any]:
+    """Build the initial control state written when a campaign starts."""
+    return {
+        "campaign": campaign_id,
+        "title": campaign.title,
+        "backend": backend,
+        "profile": profile_name,
+        "status": status,
+        "paused": False,
+        "pid": os.getpid(),
+        "phase": None,
+        "experiment": None,
+        "current_job": None,
+        "completed": 0,
+        "total_jobs": total_jobs,
+        "total_runs": total_runs,
+        "runs_done": 0,
+        "cached": 0,
+        "failed": 0,
+        "elapsed": 0.0,
+        "started": time.time(),
+    }
+
+
 def _summary_counts(summary: Any) -> dict[str, int]:
     """Extract status counts from a :class:`~krum.orchestration.RunSummary`."""
     return {
@@ -358,15 +477,13 @@ class StageProgress:
         payload = dict(data)
         for key, value in self._event_context.items():
             payload.setdefault(key, value)
-        self._sink.emit(
-            CampaignEvent(
-                kind=kind,
-                campaign=self._campaign,
-                timestamp=time.time(),
-                phase=self._phase,
-                experiment=self._experiment,
-                data=_json_safe(payload),
-            )
+        _emit_event(
+            self._sink,
+            self._campaign,
+            kind,
+            phase=self._phase,
+            experiment=self._experiment,
+            **payload,
         )
 
     @property
@@ -647,78 +764,31 @@ class Campaign:
         profile_name = profile or "local"
         if backend != "local":
             raise ValueError(f"backend {backend!r} cannot run synchronously in this version; only 'local' is supported")
-        selected = self._select(phases, experiments)
-        prepared: list[tuple[str, list[tuple[Experiment, Any, list[Any]]]]] = []
-        for phase_name, phase_experiments in selected:
-            built: list[tuple[Experiment, Any, list[Any]]] = []
-            for experiment in phase_experiments:
-                orchestrator = experiment.build()
-                plan = orchestrator.plan(force)
-                built.append((experiment, orchestrator, plan))
-            prepared.append((phase_name, built))
-
+        prepared = _prepare_campaign(self, phases, experiments, force)
         total_jobs = sum(len(plan) for _, stages in prepared for _, _, plan in stages)
         total_runs = sum(
             sum(1 for decision in plan if decision.runs) for _, stages in prepared for _, _, plan in stages
         )
         total_stages = sum(len(batch) for _, batch in prepared)
-        campaign_id = campaign_id or _new_campaign_id(self.title)
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", campaign_id):
-            raise ValueError(f"invalid campaign id: {campaign_id!r}")
+        campaign_id = _resolve_campaign_id(campaign_id, self.title)
         directory = self.root / campaign_id
         events_dir = directory / "events"
         events_dir.mkdir(parents=True, exist_ok=True)
         definition_path = str(Path(definition).resolve()) if definition is not None else None
-        manifest = {
-            "schema": 1,
-            "campaign": campaign_id,
-            "title": self.title,
-            "backend": backend,
-            "profile": profile_name,
-            "definition": definition_path,
-            "created": datetime.now(timezone.utc).isoformat(),
-            "phases": [
-                {
-                    "name": phase_name,
-                    "experiments": [
-                        {
-                            "name": experiment.name,
-                            "description": experiment.description,
-                            "tags": list(experiment.tags),
-                            "expected_seconds": experiment.expected_seconds,
-                            "store": str(orchestrator.store.root),
-                            "jobs": len(plan),
-                            "runs": sum(1 for decision in plan if decision.runs),
-                            "resources": _json_safe(dict(experiment.resources)),
-                        }
-                        for experiment, orchestrator, plan in stages
-                    ],
-                }
-                for phase_name, stages in prepared
-            ],
-        }
+        manifest = _manifest_document(self, campaign_id, backend, profile_name, definition_path, prepared)
         (directory / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         control = CampaignControl(directory)
-        control.reset({
-            "campaign": campaign_id,
-            "title": self.title,
-            "backend": backend,
-            "profile": profile_name,
-            "status": "running",
-            "paused": False,
-            "pid": os.getpid(),
-            "phase": None,
-            "experiment": None,
-            "current_job": None,
-            "completed": 0,
-            "total_jobs": total_jobs,
-            "total_runs": total_runs,
-            "runs_done": 0,
-            "cached": 0,
-            "failed": 0,
-            "elapsed": 0.0,
-            "started": time.time(),
-        })
+        control.reset(
+            _initial_state(
+                self,
+                campaign_id,
+                backend,
+                profile_name,
+                status="running",
+                total_jobs=total_jobs,
+                total_runs=total_runs,
+            )
+        )
 
         if isinstance(progress, Progress):
             ui = progress
@@ -739,19 +809,27 @@ class Campaign:
         def emit(
             target: JsonlEventSink, kind: str, *, phase: str | None = None, experiment: str | None = None, **data: Any
         ) -> None:
-            target.emit(
-                CampaignEvent(
-                    kind=kind,
-                    campaign=campaign_id,
-                    timestamp=time.time(),
-                    phase=phase,
-                    experiment=experiment,
-                    data=_json_safe(data),
-                )
-            )
+            _emit_event(target, campaign_id, kind, phase=phase, experiment=experiment, **data)
 
         started = perf_counter()
         stages: list[StageResult] = []
+
+        def record_stage(
+            sink: JsonlEventSink,
+            phase_name: str,
+            experiment: Experiment,
+            *,
+            status: str,
+            seconds: float,
+            summary: Any,
+            error: str | None = None,
+        ) -> None:
+            details: dict[str, Any] = {"status": status, "seconds": seconds, **_summary_counts(summary)}
+            if error is not None:
+                details["error"] = error
+            emit(sink, "experiment_finished", phase=phase_name, experiment=experiment.name, **details)
+            stages.append(StageResult(phase_name, experiment.name, status, seconds, summary, error))
+
         failure: BaseException | None = None
         status = "done"
         stopped = False
@@ -825,17 +903,15 @@ class Campaign:
                     except RunFailed as error:
                         summary = error.summary
                         seconds = perf_counter() - stage_started
-                        emit(
+                        record_stage(
                             sink,
-                            "experiment_finished",
-                            phase=phase_name,
-                            experiment=experiment.name,
+                            phase_name,
+                            experiment,
                             status="failed",
                             seconds=seconds,
+                            summary=summary,
                             error=str(error),
-                            **cast(dict[str, Any], _summary_counts(summary)),
                         )
-                        stages.append(StageResult(phase_name, experiment.name, "failed", seconds, summary, str(error)))
                         had_failure = True
                         phase_status = "failed"
                         keep = keep_going or stage_progress.skip_requested
@@ -854,41 +930,23 @@ class Campaign:
                         status = stage_status
                         phase_status = stage_status
                         stopped = True
-                        emit(
-                            sink,
-                            "experiment_finished",
-                            phase=phase_name,
-                            experiment=experiment.name,
-                            status=stage_status,
-                            seconds=seconds,
-                            **cast(dict[str, Any], _summary_counts(summary)),
+                        record_stage(
+                            sink, phase_name, experiment, status=stage_status, seconds=seconds, summary=summary
                         )
-                        stages.append(StageResult(phase_name, experiment.name, stage_status, seconds, summary))
                         control.update(status=stage_status, phase=phase_name, experiment=experiment.name)
                         break
                     if experiment.finalize is not None:
                         try:
                             experiment.finalize(orchestrator)
                         except Exception as error:
-                            emit(
+                            record_stage(
                                 sink,
-                                "experiment_finished",
-                                phase=phase_name,
-                                experiment=experiment.name,
+                                phase_name,
+                                experiment,
                                 status="failed",
                                 seconds=seconds,
+                                summary=summary,
                                 error=f"finalize failed: {error}",
-                                **cast(dict[str, Any], _summary_counts(summary)),
-                            )
-                            stages.append(
-                                StageResult(
-                                    phase_name,
-                                    experiment.name,
-                                    "failed",
-                                    seconds,
-                                    summary,
-                                    f"finalize failed: {error}",
-                                )
                             )
                             had_failure = True
                             phase_status = "failed"
@@ -900,16 +958,7 @@ class Campaign:
                                 break
                             control.update(status="running", phase=phase_name, experiment=experiment.name)
                             continue
-                    emit(
-                        sink,
-                        "experiment_finished",
-                        phase=phase_name,
-                        experiment=experiment.name,
-                        status="done",
-                        seconds=seconds,
-                        **cast(dict[str, Any], _summary_counts(summary)),
-                    )
-                    stages.append(StageResult(phase_name, experiment.name, "done", seconds, summary))
+                    record_stage(sink, phase_name, experiment, status="done", seconds=seconds, summary=summary)
                     phase_completed += 1
                     processed += 1
                     if _stop_requested(ui, control):
