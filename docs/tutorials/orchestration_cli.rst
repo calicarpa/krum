@@ -43,8 +43,8 @@ The ``krum`` command groups:
      - Re-run failed or unfinished work using the cache.
    * - ``krum submit``
      - Submit a campaign to a remote backend (Slurm first).
-   * - ``krum cache`` / ``profiles`` / ``doctor``
-     - Maintenance and diagnostics.
+   * - ``krum cache`` / ``profiles`` / ``doctor`` / ``completion``
+     - Maintenance, diagnostics and shell completion.
 
 Output style
 ------------
@@ -59,6 +59,40 @@ table. Errors are red ``✗ Error · <command>`` panels with a clear message and
 next-step hint (for example selectors for ``cache clean``), still on stderr
 with exit code 2. ``--json``, ``krum logs`` and ``krum watch --logs`` stay
 machine/pipeline friendly.
+
+Shell completion
+----------------
+
+``krum completion SHELL`` prints a completion script for ``zsh``, ``bash`` or
+``fish``. It completes commands/options, campaign ids and titles, profile
+names, ``--phase``/``--experiment`` values and local declaration/config paths.
+
+For ``zsh`` (macOS default):
+
+.. code-block:: bash
+
+   mkdir -p ~/.zfunc
+   uv run krum completion zsh > ~/.zfunc/_krum
+   # Add once to ~/.zshrc:
+   fpath=(~/.zfunc $fpath)
+   autoload -Uz compinit && compinit
+
+For ``bash``:
+
+.. code-block:: bash
+
+   eval "$(uv run krum completion bash)"
+
+For ``fish``:
+
+.. code-block:: fish
+
+   uv run krum completion fish | source
+
+The generated script embeds the current executable path; regenerate it if
+the project virtualenv moves. From the repository root in ``zsh``, completion
+finishes campaign ids/titles such as ``demo-study``, the ``local`` profile and
+``--phase``/``--experiment`` values after ``uv run krum ...``.
 
 Declaring a campaign
 --------------------

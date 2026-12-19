@@ -159,6 +159,15 @@ optional declaration/plan and ``uv``. Flags ``--profile``, ``--config``.
 Text output is a Rich table with ``✓ ok``/``! warn``/``✗ fail`` rows.
 Exit code 1 if any required check fails.
 
+``krum completion SHELL``
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Print a completion script for ``zsh``, ``bash`` or ``fish``. The completion
+endpoint dynamically suggests commands, options, campaign ids and titles,
+profile names, ``--phase``/``--experiment`` names and local definition/config
+paths. The generated script embeds the current ``krum`` executable path; if
+that environment moves, regenerate the script.
+
 Example ``--summary-json`` output
 ---------------------------------
 

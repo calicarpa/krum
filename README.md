@@ -106,6 +106,7 @@ uv run krum logs <campaign-id> --root results/campaigns
 uv run krum cache list <campaign-id> --root results/campaigns
 uv run krum report <campaign-id> --root results/campaigns --format md
 uv run krum submit campaign.py --profile jean-zay --dry-run
+uv run krum completion zsh > ~/.zfunc/_krum
 ```
 
 Resources can be overridden per experiment (for example CPU theory jobs and

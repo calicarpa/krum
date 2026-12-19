@@ -6,8 +6,10 @@ import argparse
 import contextlib
 import json
 import os
+import shlex
 import sys
 from collections.abc import Mapping, Sequence
+from glob import glob
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -256,7 +258,12 @@ class _HelpFormatter(argparse.RawDescriptionHelpFormatter):
 
     def _format_action(self, action: argparse.Action) -> str:
         if isinstance(action, argparse._SubParsersAction):
-            return self._join_parts([self._format_action(subaction) for subaction in action._get_subactions()])
+            visible = [
+                subaction
+                for subaction in action._get_subactions()
+                if getattr(subaction, "help", None) is not argparse.SUPPRESS
+            ]
+            return self._join_parts([self._format_action(subaction) for subaction in visible])
         return super()._format_action(action)
 
 
@@ -763,6 +770,25 @@ def _parser() -> argparse.ArgumentParser:
             )
         if name == "status":
             control.add_argument("--json", action="store_true", dest="as_json", help="print the snapshot as JSON")
+
+    completion = _add_parser(
+        subcommands,
+        "completion",
+        help="print shell completion script",
+        description=(
+            "Print a shell completion script for krum. Completion suggests commands,\n"
+            "options, campaign ids/titles, profile names, phase/experiment names and\n"
+            "definitions/paths when relevant."
+        ),
+        examples=(
+            "krum completion zsh > ~/.zfunc/_krum",
+            'eval "$(krum completion bash)"',
+            "krum completion fish | source",
+        ),
+    )
+    completion.add_argument("shell", choices=("zsh", "bash", "fish"), help="target shell")
+    complete = subcommands.add_parser("__complete", help=argparse.SUPPRESS)
+    complete.add_argument("words", nargs=argparse.REMAINDER)
     return parser
 
 
@@ -1639,6 +1665,340 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
+_COMPLETION_COMMANDS = (
+    "run",
+    "plan",
+    "submit",
+    "watch",
+    "logs",
+    "campaign",
+    "retry",
+    "cache",
+    "profiles",
+    "doctor",
+    "report",
+    "pause",
+    "resume",
+    "cancel",
+    "status",
+    "completion",
+)
+_COMPLETION_GROUPS = {"campaign": ("list",), "cache": ("list", "clean"), "profiles": ("list", "show")}
+_COMPLETION_CAMPAIGN_COMMANDS = {"watch", "logs", "retry", "report", "pause", "resume", "cancel", "status"}
+_COMPLETION_DEFINITION_COMMANDS = {"run", "plan", "submit"}
+_COMPLETION_VALUE_OPTIONS = {
+    "--phase",
+    "--experiment",
+    "--root",
+    "--profile",
+    "--config",
+    "--campaign-id",
+    "--format",
+    "--output",
+    "-o",
+    "--older-than",
+    "--key",
+}
+
+
+def _completion_option(tokens: Sequence[str], *names: str) -> str | None:
+    """Read an option value from raw CLI tokens during shell completion."""
+    for index, token in enumerate(tokens):
+        for name in names:
+            if token == name and index + 1 < len(tokens):
+                return str(tokens[index + 1])
+            if token.startswith(f"{name}="):
+                return token.split("=", 1)[1]
+    return None
+
+
+def _completion_context(tokens: Sequence[str]) -> tuple[str | None, str | None, list[str]]:
+    """Extract command, subcommand and positional tokens from completion words."""
+    command: str | None = None
+    subcommand: str | None = None
+    positionals: list[str] = []
+    index = 0
+    while index < len(tokens):
+        token = str(tokens[index])
+        if token.startswith("-"):
+            if token in _COMPLETION_VALUE_OPTIONS:
+                index += 2
+                continue
+            index += 1
+            continue
+        if command is None:
+            command = token
+        elif command in _COMPLETION_GROUPS and subcommand is None and token in _COMPLETION_GROUPS[command]:
+            subcommand = token
+        else:
+            positionals.append(token)
+        index += 1
+    return command, subcommand, positionals
+
+
+def _completion_roots(tokens: Sequence[str]) -> list[Path]:
+    """Resolve campaign roots from --root/--profile/--config completion tokens."""
+    config = _completion_option(tokens, "--config")
+    root = _completion_option(tokens, "--root")
+    profile = _completion_option(tokens, "--profile")
+    loaded = load_config(config)
+    args = argparse.Namespace(root=Path(root) if root else None, profile=profile, config=config)
+    return _candidate_roots(args, loaded)
+
+
+def _completion_campaigns(prefix: str, tokens: Sequence[str]) -> list[str]:
+    """Return matching campaign ids and titles for positional campaign completion."""
+    try:
+        roots = _completion_roots(tokens)
+    except Exception:
+        return []
+    candidates: set[str] = set()
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for directory in sorted(root.iterdir()):
+            manifest_path = directory / "manifest.json"
+            if not directory.is_dir() or not manifest_path.is_file():
+                continue
+            if directory.name.startswith(prefix):
+                candidates.add(directory.name)
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if isinstance(manifest, Mapping):
+                title = str(manifest.get("title") or "")
+                if title and title.startswith(prefix):
+                    candidates.add(title)
+    return sorted(candidates)
+
+
+def _completion_profiles(prefix: str, tokens: Sequence[str]) -> list[str]:
+    """Return profile names for --profile/profile show completion."""
+    config = _completion_option(tokens, "--config")
+    try:
+        loaded = load_config(config)
+        names = set(loaded.profiles)
+    except Exception:
+        names = set()
+    names.add("local")
+    return sorted(name for name in names if name.startswith(prefix))
+
+
+def _completion_manifest(tokens: Sequence[str]) -> Mapping[str, Any] | None:
+    """Load the manifest of the campaign referenced in completion tokens."""
+    _, _, positionals = _completion_context(tokens)
+    if not positionals:
+        return None
+    try:
+        roots = _completion_roots(tokens)
+        directory = _resolve_campaign_directory(positionals[0], roots)
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return manifest if isinstance(manifest, Mapping) else None
+
+
+def _completion_phase_or_experiment(option: str, prefix: str, tokens: Sequence[str]) -> list[str]:
+    """Complete --phase/--experiment from a declaration or existing campaign."""
+    command, _, positionals = _completion_context(tokens)
+    values: set[str] = set()
+    if command in _COMPLETION_DEFINITION_COMMANDS and positionals:
+        try:
+            campaign = load_campaign(positionals[0])
+        except Exception:
+            campaign = None
+        if campaign is not None:
+            for phase in campaign.phases:
+                if option == "--phase":
+                    values.add(phase.name)
+                else:
+                    values.update(experiment.name for experiment in phase.experiments)
+    else:
+        manifest = _completion_manifest(tokens)
+        if manifest is not None:
+            for phase in manifest.get("phases") or []:
+                if not isinstance(phase, Mapping):
+                    continue
+                if option == "--phase" and phase.get("name"):
+                    values.add(str(phase["name"]))
+                if option == "--experiment":
+                    for experiment in phase.get("experiments") or []:
+                        if isinstance(experiment, Mapping) and experiment.get("name"):
+                            values.add(str(experiment["name"]))
+    return sorted(value for value in values if value.startswith(prefix))
+
+
+def _completion_paths(
+    prefix: str,
+    *,
+    suffixes: Sequence[str] | None = None,
+    dirs_only: bool = False,
+) -> list[str]:
+    """Complete local paths for definition/config/output arguments."""
+    matches = sorted(glob(f"{prefix}*" if prefix else "*"))
+    results: list[str] = []
+    for match in matches[:200]:
+        path = Path(match)
+        if path.is_dir():
+            results.append(match if match.endswith("/") else f"{match}/")
+        elif not dirs_only and (suffixes is None or match.endswith(tuple(suffixes))):
+            results.append(match)
+    return results
+
+
+def _completion_option_values(option: str, prefix: str, tokens: Sequence[str]) -> list[str]:
+    """Return value candidates for an option expecting a value."""
+    if option == "--profile":
+        return _completion_profiles(prefix, tokens)
+    if option == "--config":
+        return _completion_paths(prefix, suffixes=(".toml", ".json", ".yaml", ".yml"))
+    if option == "--root":
+        return _completion_paths(prefix, dirs_only=True)
+    if option in {"--phase", "--experiment"}:
+        return _completion_phase_or_experiment(option, prefix, tokens)
+    if option == "--format":
+        return [value for value in ("md", "json", "html") if value.startswith(prefix)]
+    if option in {"--output", "-o"}:
+        return _completion_paths(prefix)
+    return []
+
+
+def _completion_parser_for(command: str | None, subcommand: str | None) -> argparse.ArgumentParser:
+    """Find the argparse parser for the current completion context."""
+    parser = _parser()
+    if command:
+        child = _subparser_for(parser, command)
+        if child is not None:
+            parser = child
+            if command in _COMPLETION_GROUPS and subcommand:
+                nested = _subparser_for(parser, subcommand)
+                if nested is not None:
+                    parser = nested
+    return parser
+
+
+def _completion_options(command: str | None, subcommand: str | None, prefix: str) -> list[str]:
+    """Return option names for the current command matching prefix."""
+    try:
+        parser = _completion_parser_for(command, subcommand)
+    except Exception:
+        return []
+    options: set[str] = set()
+    for action in parser._actions:
+        options.update(action.option_strings)
+    return sorted(option for option in options if option.startswith(prefix))
+
+
+def _completion_candidates(words: Sequence[str]) -> list[str]:
+    """Compute shell completion candidates from the words after ``krum``."""
+    cleaned = list(words)
+    if cleaned and cleaned[0] == "--":
+        cleaned = cleaned[1:]
+    if not cleaned:
+        cleaned = [""]
+    prefix = str(cleaned[-1])
+    tokens = [str(token) for token in cleaned[:-1]]
+    if tokens and tokens[-1] in _COMPLETION_VALUE_OPTIONS:
+        return _completion_option_values(tokens[-1], prefix, tokens[:-1])
+    if prefix.startswith("-") and "=" in prefix:
+        option, value = prefix.split("=", 1)
+        if option in _COMPLETION_VALUE_OPTIONS:
+            return [f"{option}={candidate}" for candidate in _completion_option_values(option, value, tokens)]
+    command, subcommand, positionals = _completion_context(tokens)
+    if prefix.startswith("-"):
+        return _completion_options(command, subcommand, prefix)
+    if command is None:
+        return [name for name in _COMPLETION_COMMANDS if name.startswith(prefix)]
+    if command in _COMPLETION_GROUPS and subcommand is None:
+        return [name for name in _COMPLETION_GROUPS[command] if name.startswith(prefix)]
+    if command == "completion" and not positionals:
+        return [shell for shell in ("zsh", "bash", "fish") if shell.startswith(prefix)]
+    if command in _COMPLETION_DEFINITION_COMMANDS and not positionals:
+        return _completion_paths(prefix, suffixes=(".py",))
+    if (
+        command in _COMPLETION_CAMPAIGN_COMMANDS or (command == "cache" and subcommand in {"list", "clean"})
+    ) and not positionals:
+        return _completion_campaigns(prefix, tokens)
+    if command == "profiles" and subcommand == "show" and not positionals:
+        return _completion_profiles(prefix, tokens)
+    if command == "doctor" and not positionals:
+        paths = _completion_paths(prefix, suffixes=(".py",))
+        if paths:
+            return paths
+    if not prefix:
+        return _completion_options(command, subcommand, prefix)
+    return []
+
+
+def _completion_binary() -> str:
+    """Return the command path the generated completion script should call."""
+    candidate = Path(sys.argv[0])
+    if candidate.name.lower() in {"krum", "krum.exe"} and candidate.is_file():
+        return str(candidate.resolve())
+    return "krum"
+
+
+def _cmd_complete(args: argparse.Namespace) -> int:
+    """Print shell completion candidates for a partial command line."""
+    try:
+        candidates = _completion_candidates(list(args.words or []))
+    except Exception:
+        candidates = []
+    for candidate in candidates:
+        print(candidate)
+    return 0
+
+
+def _cmd_completion(args: argparse.Namespace) -> int:
+    """Print a shell completion script for zsh, bash or fish."""
+    binary = shlex.quote(_completion_binary())
+    if args.shell == "zsh":
+        script = f"""#compdef krum
+
+_krum_complete() {{
+    local -a suggestions
+    local out
+    out=$({binary} __complete -- "${{words[@]:1}}" 2>/dev/null)
+    if [[ -n "$out" ]]; then
+        suggestions=("${{(@f)out}}")
+        compadd -a suggestions
+    else
+        _files
+    fi
+}}
+compdef _krum_complete krum
+"""
+    elif args.shell == "bash":
+        script = f"""_krum_complete() {{
+    local out line
+    COMPREPLY=()
+    out=$({binary} __complete -- "${{COMP_WORDS[@]:1}}" 2>/dev/null)
+    if [[ -n "$out" ]]; then
+        while IFS= read -r line; do
+            [[ -n "$line" ]] && COMPREPLY+=("$line")
+        done <<< "$out"
+    else
+        COMPREPLY=( $(compgen -f -- "${{COMP_WORDS[COMP_CWORD]}}") )
+    fi
+}}
+complete -o default -F _krum_complete krum
+"""
+    else:
+        script = f"""function __krum_complete
+    set -l tokens (commandline -opc)
+    set -l current (commandline -ct)
+    if test (count $tokens) -gt 0
+        set -e tokens[1]
+    end
+    {binary} __complete -- $tokens $current 2>/dev/null
+end
+complete -c krum -f -a '(__krum_complete)'
+"""
+    print(script, end="")
+    return 0
+
+
 def _cmd_control(args: argparse.Namespace) -> int:
     handle = _load_handle(args)
     backend = get_backend(handle.profile.backend)
@@ -1696,6 +2056,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "cache": _cmd_cache,
         "profiles": _cmd_profiles,
         "doctor": _cmd_doctor,
+        "completion": _cmd_completion,
+        "__complete": _cmd_complete,
         "pause": _cmd_control,
         "resume": _cmd_control,
         "cancel": _cmd_control,
