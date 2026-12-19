@@ -1,0 +1,741 @@
+"""Command-line entry point for krum campaigns and their control backends."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import importlib.util
+import json
+import os
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+from krum import __version__
+
+from ..backends import CampaignHandle, get_backend
+from ..campaign import Campaign, Phase
+from ..campaign.cache import campaign_cache_entries, clean_cache, current_keys_from_campaign, format_cache_entry
+from ..campaign.plan import build_plan, plan_to_dict, render_plan
+from ..campaign.report import build_report, render_html, render_markdown, report_json
+from ..campaign.submit import submit_campaign
+from ..campaign.watch import iter_campaign_logs, watch_campaign
+from ..config import Profile, ProfileConfig, load_config, resolve_profile
+from ..core.orchestrator import RunFailed
+
+__all__ = ["load_campaign", "main"]
+
+
+def _module_name(path: Path) -> str:
+    """Build a unique module name for an experiment declaration file."""
+    safe = "".join(character if character.isalnum() else "_" for character in path.stem)
+    return f"_krum_campaign_{safe}"
+
+
+def load_campaign(path: Path | str) -> Campaign:
+    """Load an experiment declaration file and call its ``campaign()`` builder."""
+    file = Path(path).resolve()
+    if not file.is_file():
+        raise FileNotFoundError(f"campaign definition not found: {file}")
+    parent = str(file.parent)
+    if parent not in sys.path:
+        sys.path.insert(0, parent)
+    spec = importlib.util.spec_from_file_location(_module_name(file), file)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load campaign definition: {file}")
+    module: ModuleType = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    builder = getattr(module, "campaign", None)
+    if not callable(builder):
+        raise ValueError(f"{file} must define a callable campaign() returning a Campaign")
+    campaign = builder()
+    if not isinstance(campaign, Campaign):
+        raise ValueError(f"{file}: campaign() must return a krum Campaign instance")
+    return campaign
+
+
+def _add_campaign_config_options(parser: argparse.ArgumentParser) -> None:
+    """Add profile and config selection shared by campaign commands."""
+    parser.add_argument("--profile", metavar="NAME", help="profile name from krum.toml / profile.toml")
+    parser.add_argument("--config", type=Path, metavar="PATH", help="explicit profile config file (TOML, JSON or YAML)")
+
+
+def _add_campaign_lookup_options(parser: argparse.ArgumentParser) -> None:
+    """Add root/profile/config options shared by commands taking a campaign id."""
+    parser.add_argument("campaign_id", help="campaign identifier")
+    parser.add_argument("--root", type=Path, help="campaign root directory")
+    _add_campaign_config_options(parser)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="krum", description="Run and control krum campaigns of independent experiments."
+    )
+    subcommands = parser.add_subparsers(dest="command", required=True)
+
+    run = subcommands.add_parser("run", help="run a campaign declaration file locally")
+    run.add_argument("definition", type=Path, help="Python file defining campaign()")
+    run.add_argument("--phase", dest="phases", action="append", metavar="NAME", help="run only this phase (repeatable)")
+    run.add_argument(
+        "--experiment",
+        dest="experiments",
+        action="append",
+        metavar="NAME",
+        help="run only this experiment (repeatable)",
+    )
+    run.add_argument("--root", type=Path, help="override the campaign event-log directory")
+    run.add_argument("--campaign-id", dest="campaign_id", help="explicit campaign identifier")
+    run.add_argument("--force", action="store_true", help="re-run jobs even when their cached result is valid")
+    run.add_argument(
+        "--no-tui", action="store_true", help="use the plain progress line instead of the interactive panel"
+    )
+    run.add_argument(
+        "--no-progress", action="store_true", help="disable the live display; event logs are still written"
+    )
+    run.add_argument("--summary-json", action="store_true", help="print the final report as JSON")
+    run.add_argument("--bell", action="store_true", help="ring the terminal bell when the campaign finishes")
+    run.add_argument("--keep-going", action="store_true", help="continue with later experiments after failures")
+    _add_campaign_config_options(run)
+
+    plan = subcommands.add_parser("plan", help="show what a campaign would run, without executing it")
+    plan.add_argument("definition", type=Path, help="Python file defining campaign()")
+    plan.add_argument(
+        "--phase", dest="phases", action="append", metavar="NAME", help="plan only this phase (repeatable)"
+    )
+    plan.add_argument(
+        "--experiment",
+        dest="experiments",
+        action="append",
+        metavar="NAME",
+        help="plan only this experiment (repeatable)",
+    )
+    plan.add_argument("--verbose", action="store_true", help="list every job decision")
+    plan.add_argument("--json", action="store_true", dest="as_json", help="print the plan as JSON")
+    _add_campaign_config_options(plan)
+
+    submit = subcommands.add_parser("submit", help="submit a campaign to an execution backend")
+    submit.add_argument("definition", type=Path, help="Python file defining campaign()")
+    submit.add_argument("--phase", dest="phases", action="append", metavar="NAME", help="submit only this phase")
+    submit.add_argument(
+        "--experiment", dest="experiments", action="append", metavar="NAME", help="submit this experiment"
+    )
+    submit.add_argument("--root", type=Path, help="override the campaign root directory")
+    submit.add_argument("--campaign-id", dest="campaign_id", help="explicit campaign identifier")
+    submit.add_argument("--dry-run", action="store_true", help="generate backend jobs/scripts without submitting")
+    submit.add_argument("--detach", action="store_true", help="return after submitting without attaching the monitor")
+    submit.add_argument("--no-tui", action="store_true", help="use the plain progress line when attached")
+    submit.add_argument("--summary-json", action="store_true", help="print the final report as JSON when attached")
+    submit.add_argument("--bell", action="store_true", help="ring the terminal bell when the attached run finishes")
+    _add_campaign_config_options(submit)
+
+    watch = subcommands.add_parser("watch", help="attach or replay a campaign's event stream")
+    _add_campaign_lookup_options(watch)
+    watch.add_argument(
+        "--no-tui", action="store_true", help="use the plain progress line instead of the interactive panel"
+    )
+    watch.add_argument("--summary-json", action="store_true", help="print the report as JSON on exit")
+
+    logs = subcommands.add_parser("logs", help="print job logs from a campaign event stream")
+    _add_campaign_lookup_options(logs)
+    logs.add_argument("--phase", dest="phases", action="append", metavar="NAME", help="filter by phase (repeatable)")
+    logs.add_argument(
+        "--experiment",
+        dest="experiments",
+        action="append",
+        metavar="NAME",
+        help="filter by experiment (repeatable)",
+    )
+    logs.add_argument("--follow", "-f", action="store_true", help="keep following until the campaign finishes")
+    logs.add_argument("--no-prefix", action="store_true", help="omit the [phase/experiment] prefix")
+
+    retry = subcommands.add_parser("retry", help="rerun failed/unstarted work of a campaign definition")
+    _add_campaign_lookup_options(retry)
+    retry.add_argument("--campaign-id", dest="new_campaign_id", help="identifier for the new retry campaign")
+    retry.add_argument(
+        "--no-tui", action="store_true", help="use the plain progress line instead of the interactive panel"
+    )
+    retry.add_argument("--no-progress", action="store_true", help="disable the live display")
+    retry.add_argument("--summary-json", action="store_true", help="print the final report as JSON")
+    retry.add_argument("--bell", action="store_true", help="ring the terminal bell when the retry finishes")
+    retry.add_argument("--keep-going", action="store_true", help="continue with later experiments after failures")
+    retry.add_argument("--detach", action="store_true", help="return after resubmitting a remote campaign")
+
+    cache = subcommands.add_parser("cache", help="inspect or prune cached job folders")
+    cache_sub = cache.add_subparsers(dest="cache_command", required=True)
+    cache_list = cache_sub.add_parser("list", help="list cached job folders")
+    _add_campaign_lookup_options(cache_list)
+    cache_list.add_argument("--json", action="store_true", dest="as_json", help="print entries as JSON")
+    cache_clean = cache_sub.add_parser("clean", help="prune cached job folders")
+    _add_campaign_lookup_options(cache_clean)
+    cache_clean.add_argument("--older-than", type=float, metavar="DAYS", help="only folders older than DAYS")
+    cache_clean.add_argument(
+        "--experiment", dest="experiments", action="append", metavar="NAME", help="only this experiment (repeatable)"
+    )
+    cache_clean.add_argument("--stale", action="store_true", help="only folders whose key is no longer planned")
+    cache_clean.add_argument("--dry-run", action="store_true", help="show what would be removed without deleting")
+
+    profiles = subcommands.add_parser("profiles", help="list or show configured profiles")
+    profiles_sub = profiles.add_subparsers(dest="profiles_command", required=True)
+    profiles_list = profiles_sub.add_parser("list", help="list profile names")
+    profiles_list.add_argument("--config", type=Path, metavar="PATH", help="explicit profile config file")
+    profiles_list.add_argument("--json", action="store_true", dest="as_json", help="print as JSON")
+    profiles_show = profiles_sub.add_parser("show", help="show one profile")
+    profiles_show.add_argument("name", help="profile name")
+    profiles_show.add_argument("--config", type=Path, metavar="PATH", help="explicit profile config file")
+    profiles_show.add_argument("--json", action="store_true", dest="as_json", help="print as JSON")
+
+    doctor = subcommands.add_parser("doctor", help="check krum's environment and configuration")
+    doctor.add_argument("definition", nargs="?", type=Path, help="optional campaign definition to validate")
+    doctor.add_argument("--profile", metavar="NAME", help="profile to validate")
+    doctor.add_argument("--config", type=Path, metavar="PATH", help="explicit profile config file")
+
+    report = subcommands.add_parser("report", help="render a campaign report from its persisted events")
+    _add_campaign_lookup_options(report)
+    report.add_argument("--format", choices=("md", "json", "html"), default="md", help="report format (default: md)")
+    report.add_argument("--output", "-o", type=Path, help="write the report to this file instead of stdout")
+
+    for name, help_text in (
+        ("pause", "pause a campaign before its next job"),
+        ("resume", "resume a paused campaign"),
+        ("cancel", "cancel a campaign"),
+        ("status", "show a campaign snapshot"),
+    ):
+        control = subcommands.add_parser(name, help=help_text)
+        _add_campaign_lookup_options(control)
+        if name == "cancel":
+            control.add_argument("--force", action="store_true", help="also interrupt the running controller process")
+        if name == "status":
+            control.add_argument("--json", action="store_true", dest="as_json", help="print the snapshot as JSON")
+    return parser
+
+
+def _candidate_roots(args: argparse.Namespace, loaded: ProfileConfig) -> list[Path]:
+    """Build campaign root candidates from CLI, profile config and default."""
+    if args.root is not None:
+        return [Path(args.root)]
+    roots: list[Path] = []
+    if args.profile:
+        profile = loaded.profiles.get(args.profile)
+        if profile is not None and profile.campaign_dir is not None:
+            roots.append(profile.campaign_dir)
+    else:
+        names: list[str] = []
+        if loaded.default_profile:
+            names.append(loaded.default_profile)
+        names.extend(name for name in loaded.profiles if name not in names)
+        for name in names:
+            profile = loaded.profiles.get(name)
+            if profile is not None and profile.campaign_dir is not None:
+                roots.append(profile.campaign_dir)
+    roots.append(Path(".krum/campaigns"))
+    unique: list[Path] = []
+    seen: set[Path] = set()
+    for root in roots:
+        if root not in seen:
+            seen.add(root)
+            unique.append(root)
+    return unique
+
+
+def _profile_for_control(args: argparse.Namespace, manifest: dict[str, Any], loaded: ProfileConfig) -> Profile:
+    """Resolve the profile and backend that should handle a campaign command."""
+    manifest_backend = manifest.get("backend")
+    manifest_profile = manifest.get("profile") or args.profile
+    if args.profile is not None:
+        if args.profile in loaded.profiles:
+            return loaded.profiles[args.profile]
+        if args.profile == "local":
+            return Profile(name="local", backend="local")
+        available = ", ".join(sorted(loaded.profiles)) or "(none)"
+        raise ValueError(f"unknown profile {args.profile!r}; available profiles: {available}")
+    profile_name = str(manifest_profile) if manifest_profile is not None else "local"
+    loaded_profile = loaded.profiles.get(profile_name)
+    if loaded_profile is not None:
+        backend = str(manifest_backend or loaded_profile.backend)
+        return Profile(name=loaded_profile.name, backend=backend, options=loaded_profile.options)
+    return Profile(name=profile_name, backend=str(manifest_backend or "local"))
+
+
+def _load_handle(args: argparse.Namespace) -> CampaignHandle:
+    """Find a campaign directory and resolve its control backend and profile."""
+    loaded = load_config(args.config)
+    if args.profile is not None and args.profile not in loaded.profiles and args.profile != "local":
+        available = ", ".join(sorted(loaded.profiles)) or "(none)"
+        raise ValueError(f"unknown profile {args.profile!r}; available profiles: {available}")
+    roots = _candidate_roots(args, loaded)
+    directory: Path | None = None
+    for root in roots:
+        candidate = root / args.campaign_id
+        if (candidate / "manifest.json").is_file():
+            directory = candidate
+            break
+    if directory is None:
+        searched = ", ".join(str(root / args.campaign_id) for root in roots)
+        raise FileNotFoundError(f"campaign {args.campaign_id!r} not found (searched: {searched})")
+    try:
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise ValueError(f"invalid campaign manifest in {directory}: {error}") from error
+    if not isinstance(manifest, dict):
+        raise ValueError(f"invalid campaign manifest in {directory}: expected a JSON object")
+    profile = _profile_for_control(args, manifest, loaded)
+    return CampaignHandle(campaign_id=args.campaign_id, directory=directory, manifest=manifest, profile=profile)
+
+
+def _with_no_tui(args: argparse.Namespace) -> tuple[bool, str | None]:
+    """Enter --no-tui mode by setting the environment flag; return previous value."""
+    previous = os.environ.get("KRUM_NO_TUI")
+    if getattr(args, "no_tui", False):
+        os.environ["KRUM_NO_TUI"] = "1"
+    return previous is not None, previous
+
+
+def _restore_no_tui(state: tuple[bool, str | None]) -> None:
+    had_value, previous = state
+    if had_value:
+        os.environ["KRUM_NO_TUI"] = previous or ""
+    else:
+        os.environ.pop("KRUM_NO_TUI", None)
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    campaign = load_campaign(args.definition)
+    profile = resolve_profile(args.profile, config=args.config)
+    if profile.backend.lower() != "local":
+        raise ValueError(
+            f"profile {profile.name!r} selects backend {profile.backend!r}; "
+            "only the local backend can run synchronously in this version"
+        )
+    if args.root is not None:
+        campaign.root = args.root
+    elif campaign.root == Path(".krum/campaigns") and profile.campaign_dir is not None:
+        campaign.root = profile.campaign_dir
+    env_state = _with_no_tui(args)
+    try:
+        redirect = contextlib.redirect_stdout(sys.stderr) if args.summary_json else contextlib.nullcontext()
+        with redirect:
+            result = campaign.run(
+                phases=args.phases,
+                experiments=args.experiments,
+                force=True if args.force else None,
+                progress=False if args.no_progress else True,
+                campaign_id=args.campaign_id,
+                backend=profile.backend,
+                profile=profile.name,
+                definition=args.definition,
+                keep_going=bool(args.keep_going),
+            )
+    finally:
+        _restore_no_tui(env_state)
+    if args.summary_json:
+        print(report_json(build_report(result.directory)))
+    else:
+        print(result.report())
+    if args.bell:
+        sys.stderr.write("\a")
+        sys.stderr.flush()
+    return 1 if result.status == "failed" else 0
+
+
+def _cmd_plan(args: argparse.Namespace) -> int:
+    campaign = load_campaign(args.definition)
+    if args.profile is not None or args.config is not None:
+        resolve_profile(args.profile, config=args.config)
+    plan = build_plan(campaign, phases=args.phases, experiments=args.experiments)
+    if args.as_json:
+        print(json.dumps(plan_to_dict(plan), indent=2, default=str))
+    else:
+        print(render_plan(plan, verbose=args.verbose))
+    return 0
+
+
+def _cmd_submit(args: argparse.Namespace) -> int:
+    campaign = load_campaign(args.definition)
+    env_state = _with_no_tui(args)
+    try:
+        campaign_id, directory, message = submit_campaign(
+            campaign,
+            args.definition,
+            phases=args.phases,
+            experiments=args.experiments,
+            root=args.root,
+            campaign_id=args.campaign_id,
+            profile_name=args.profile,
+            config=args.config,
+            dry_run=args.dry_run,
+        )
+        if args.dry_run or args.detach:
+            print(message)
+            print(f"campaign: {campaign_id}")
+            print(f"directory: {directory}")
+            return 0
+        report = watch_campaign(directory, progress=True)
+    finally:
+        _restore_no_tui(env_state)
+    if args.summary_json:
+        print(report_json(report))
+    else:
+        print(f"campaign: {campaign_id} · {report.get('status')}")
+    if args.bell:
+        sys.stderr.write("\a")
+        sys.stderr.flush()
+    return 0
+
+
+def _cmd_watch(args: argparse.Namespace) -> int:
+    handle = _load_handle(args)
+    env_state = _with_no_tui(args)
+    try:
+        report = watch_campaign(handle.directory, progress=True)
+    finally:
+        _restore_no_tui(env_state)
+    if args.summary_json:
+        print(report_json(report))
+    return 0
+
+
+def _cmd_logs(args: argparse.Namespace) -> int:
+    handle = _load_handle(args)
+    for line in iter_campaign_logs(
+        handle.directory,
+        phases=args.phases,
+        experiments=args.experiments,
+        follow=args.follow,
+        prefix=not args.no_prefix,
+    ):
+        print(line)
+    return 0
+
+
+def _cmd_retry(args: argparse.Namespace) -> int:
+    handle = _load_handle(args)
+    manifest = handle.manifest
+    definition_value = manifest.get("definition")
+    if not definition_value:
+        raise ValueError(f"campaign {handle.campaign_id!r} has no definition path; cannot retry")
+    definition = Path(str(definition_value))
+    campaign = load_campaign(definition)
+    backend = str(manifest.get("backend") or handle.profile.backend)
+    profile_name = str(manifest.get("profile") or "local")
+    manifest_phases = manifest.get("phases") or []
+    wanted = {
+        str(phase.get("name")): {str(experiment.get("name")) for experiment in phase.get("experiments", [])}
+        for phase in manifest_phases
+        if isinstance(phase, dict)
+    }
+    if backend.lower() != "local":
+        report = build_report(handle.directory)
+        failed = [
+            (str(item.get("phase")), str(item.get("experiment")))
+            for item in report.get("experiments", [])
+            if item.get("status") != "done"
+        ]
+        if not failed:
+            print("nothing to retry: every experiment is already done")
+            return 0
+        retry_phases: list[Phase] = []
+        failed_by_phase: dict[str, set[str]] = {}
+        for phase_name, experiment_name in failed:
+            failed_by_phase.setdefault(phase_name, set()).add(experiment_name)
+        for phase in campaign.phases:
+            names = failed_by_phase.get(phase.name, set())
+            experiments = [experiment for experiment in phase.experiments if experiment.name in names]
+            if experiments:
+                retry_phases.append(Phase(phase.name, experiments))
+        if not retry_phases:
+            raise ValueError(f"campaign {handle.campaign_id!r} has no failed experiments to retry")
+        retry_campaign = Campaign(campaign.title, retry_phases)
+        env_state = _with_no_tui(args)
+        try:
+            campaign_id, directory, message = submit_campaign(
+                retry_campaign,
+                definition,
+                root=handle.directory.parent,
+                campaign_id=args.new_campaign_id,
+                profile_name=profile_name,
+                config=args.config,
+            )
+            print(message)
+            print(f"campaign: {campaign_id}")
+            print(f"directory: {directory}")
+            if args.detach:
+                return 0
+            report = watch_campaign(directory, progress=not args.no_progress)
+        finally:
+            _restore_no_tui(env_state)
+        if args.summary_json:
+            print(report_json(report))
+        if args.bell:
+            sys.stderr.write("\a")
+            sys.stderr.flush()
+        return 1 if report.get("status") == "failed" else 0
+    filtered: list[Phase] = []
+    for phase in campaign.phases:
+        if phase.name not in wanted:
+            continue
+        selected_experiments = [experiment for experiment in phase.experiments if experiment.name in wanted[phase.name]]
+        if selected_experiments:
+            filtered.append(Phase(phase.name, selected_experiments))
+    if not filtered:
+        raise ValueError(f"campaign {handle.campaign_id!r} has no selected experiments in its manifest")
+    campaign.phases = tuple(filtered)
+    campaign.root = handle.directory.parent
+    env_state = _with_no_tui(args)
+    try:
+        redirect = contextlib.redirect_stdout(sys.stderr) if args.summary_json else contextlib.nullcontext()
+        with redirect:
+            result = campaign.run(
+                progress=False if args.no_progress else True,
+                campaign_id=args.new_campaign_id,
+                backend=backend,
+                profile=profile_name,
+                definition=definition,
+                keep_going=bool(args.keep_going),
+            )
+    finally:
+        _restore_no_tui(env_state)
+    if args.summary_json:
+        print(report_json(build_report(result.directory)))
+    else:
+        print(result.report())
+    if args.bell:
+        sys.stderr.write("\a")
+        sys.stderr.flush()
+    return 1 if result.status == "failed" else 0
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    handle = _load_handle(args)
+    report = build_report(handle.directory)
+    if args.format == "json":
+        text = report_json(report) + "\n"
+    elif args.format == "html":
+        text = render_html(report)
+    else:
+        text = render_markdown(report)
+    if args.output is not None:
+        args.output.write_text(text, encoding="utf-8")
+        print(f"wrote {args.output}")
+    else:
+        print(text, end="")
+    return 0
+
+
+def _cmd_cache(args: argparse.Namespace) -> int:
+    handle = _load_handle(args)
+    entries = campaign_cache_entries(handle.directory, handle.manifest)
+    if args.cache_command == "list":
+        if args.as_json:
+            print(
+                json.dumps(
+                    [
+                        {
+                            "experiment": entry.experiment,
+                            "key": entry.key,
+                            "path": str(entry.path),
+                            "status": entry.status,
+                            "bytes": entry.bytes,
+                            "age_seconds": entry.age_seconds,
+                        }
+                        for entry in entries
+                    ],
+                    indent=2,
+                )
+            )
+        else:
+            for entry in entries:
+                print(format_cache_entry(entry))
+            total = sum(entry.bytes for entry in entries)
+            print(f"{len(entries)} cached job(s) · {total / 1024 / 1024:.2f} MB (raw {total} bytes)")
+        return 0
+    if not args.older_than and not args.experiments and not args.stale:
+        raise ValueError("cache clean requires at least one of --older-than, --experiment or --stale")
+    stale: dict[str, set[str]] | None = None
+    if args.stale:
+        definition = handle.manifest.get("definition")
+        if not definition:
+            raise ValueError("--stale needs a campaign manifest with a recorded definition path")
+        campaign = load_campaign(str(definition))
+        stale = current_keys_from_campaign(campaign, handle.manifest)
+    selected, removed_bytes = clean_cache(
+        entries,
+        older_than_days=args.older_than,
+        experiments=args.experiments,
+        stale_keys=stale,
+        dry_run=args.dry_run,
+    )
+    action = "would remove" if args.dry_run else "removed"
+    print(f"{action} {len(selected)} cached job(s) ({removed_bytes / 1024 / 1024:.2f} MB)")
+    if args.dry_run:
+        for entry in selected:
+            print(format_cache_entry(entry))
+    return 0
+
+
+def _cmd_profiles(args: argparse.Namespace) -> int:
+    loaded = load_config(args.config)
+    if args.profiles_command == "list":
+        if args.as_json:
+            print(
+                json.dumps(
+                    {
+                        "default_profile": loaded.default_profile,
+                        "files": [str(path) for path in loaded.files],
+                        "profiles": {
+                            name: {"backend": profile.backend, "options": dict(profile.options)}
+                            for name, profile in sorted(loaded.profiles.items())
+                        },
+                    },
+                    indent=2,
+                    default=str,
+                )
+            )
+        else:
+            for name, profile in sorted(loaded.profiles.items()):
+                marker = " *" if name == loaded.default_profile else ""
+                print(f"{name}{marker}  backend={profile.backend}  options={dict(profile.options)}")
+            if loaded.files:
+                print("config files: " + ", ".join(str(path) for path in loaded.files))
+        return 0
+    name = args.name
+    if name not in loaded.profiles:
+        available = ", ".join(sorted(loaded.profiles)) or "(none)"
+        raise ValueError(f"unknown profile {name!r}; available profiles: {available}")
+    profile = loaded.profiles[name]
+    if args.as_json:
+        print(
+            json.dumps(
+                {"name": profile.name, "backend": profile.backend, "options": dict(profile.options)},
+                indent=2,
+                default=str,
+            )
+        )
+    else:
+        print(f"name: {profile.name}")
+        print(f"backend: {profile.backend}")
+        for key, value in profile.options.items():
+            print(f"{key}: {value}")
+    return 0
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    import platform
+    import shutil as _shutil
+    import sys as _sys
+
+    failures = 0
+
+    def report(status: str, label: str, detail: str = "") -> None:
+        nonlocal failures
+        if status == "fail":
+            failures += 1
+        suffix = f" — {detail}" if detail else ""
+        print(f"[{status:<4}] {label}{suffix}")
+
+    report("ok", "python", platform.python_version())
+    report("ok", "krum", __version__)
+    try:
+        import rich
+
+        report("ok", "rich", getattr(rich, "__version__", "installed"))
+    except ImportError as error:
+        report("fail", "rich", str(error))
+    term = os.environ.get("TERM", "")
+    color_state = "NO_COLOR" if os.environ.get("NO_COLOR") else "colors enabled"
+    report(
+        "ok",
+        "stdout/stderr tty",
+        f"stdout={_sys.stdout.isatty()} stderr={_sys.stderr.isatty()} TERM={term or '?'} ({color_state})",
+    )
+    if term.lower() in {"dumb", "unknown"}:
+        report("warn", "terminal", "TERM is dumb; the plain progress fallback will be used")
+    try:
+        loaded = load_config(args.config)
+        files = ", ".join(str(path) for path in loaded.files) or "no config files"
+        report("ok", "profile config", files)
+        profile = resolve_profile(args.profile, config=args.config)
+        report("ok", "profile", f"{profile.name} → backend={profile.backend}")
+        try:
+            backend = get_backend(profile.backend)
+            report("ok", "backend", type(backend).__name__)
+        except ValueError as error:
+            report("fail", "backend", str(error))
+        if profile.campaign_dir is not None:
+            report("ok", "campaign_dir", str(profile.campaign_dir))
+    except (FileNotFoundError, ValueError) as error:
+        report("fail", "profiles", str(error))
+    if args.definition is not None:
+        try:
+            campaign = load_campaign(args.definition)
+            plan = build_plan(campaign)
+            report(
+                "ok", "definition", f"{args.definition} ({len(plan.experiments)} experiment(s), {plan.total_jobs} jobs)"
+            )
+        except Exception as error:
+            report("fail", "definition", str(error))
+    if _shutil.which("uv") is None:
+        report("warn", "uv", "uv not found on PATH")
+    else:
+        report("ok", "uv", _shutil.which("uv") or "")
+    return 1 if failures else 0
+
+
+def _cmd_control(args: argparse.Namespace) -> int:
+    handle = _load_handle(args)
+    backend = get_backend(handle.profile.backend)
+    command = str(args.command)
+    if command == "pause":
+        print(backend.pause(handle))
+        return 0
+    if command == "resume":
+        print(backend.resume(handle))
+        return 0
+    if command == "cancel":
+        print(backend.cancel(handle, force=bool(args.force)))
+        return 0
+    if command == "status":
+        snapshot = dict(backend.status(handle))
+        if args.as_json:
+            print(json.dumps(snapshot, indent=2, sort_keys=True, default=str))
+        else:
+            for key, value in snapshot.items():
+                print(f"{key}: {value}")
+        return 0
+    raise ValueError(f"unknown control command: {command}")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Parse arguments and run or control the requested campaign."""
+    parser = _parser()
+    args = parser.parse_args(argv)
+    dispatch: dict[str, Any] = {
+        "run": _cmd_run,
+        "plan": _cmd_plan,
+        "submit": _cmd_submit,
+        "watch": _cmd_watch,
+        "logs": _cmd_logs,
+        "retry": _cmd_retry,
+        "report": _cmd_report,
+        "cache": _cmd_cache,
+        "profiles": _cmd_profiles,
+        "doctor": _cmd_doctor,
+        "pause": _cmd_control,
+        "resume": _cmd_control,
+        "cancel": _cmd_control,
+        "status": _cmd_control,
+    }
+    try:
+        return dispatch[str(args.command)](args)
+    except RunFailed as failure:
+        print(str(failure), file=sys.stderr)
+        return 1
+    except (FileNotFoundError, ImportError, ValueError, OSError) as error:
+        print(f"krum {args.command}: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
