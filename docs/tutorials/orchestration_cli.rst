@@ -349,12 +349,12 @@ Cache inspection and pruning:
 ``cache list`` shows every job folder across all phases and experiments of
 the campaign, with phase, experiment, status, size and age; filter with
 ``--phase``, ``--experiment`` or ``--key`` prefix. The campaign argument can
-also be a unique id prefix or unique campaign title. ``cache clean`` requires
-an explicit selector (``--older-than DAYS``, ``--phase NAME``,
-``--experiment NAME`` or ``--stale``), supports ``--dry-run``, and only
-removes folders inside the stores recorded in the manifest. ``--stale``
-reloads the definition and removes keys no longer present in the current
-plan.
+also be an id prefix or campaign title; when several campaigns match, the
+most recently created one is used. ``cache clean`` requires an explicit
+selector (``--older-than DAYS``, ``--phase NAME``, ``--experiment NAME`` or
+``--stale``), supports ``--dry-run``, and only removes folders inside the
+stores recorded in the manifest. ``--stale`` reloads the definition and
+removes keys no longer present in the current plan.
 
 Slurm and Jean Zay
 ------------------

@@ -44,7 +44,7 @@ def _add_campaign_config_options(parser: argparse.ArgumentParser) -> None:
 
 def _add_campaign_lookup_options(parser: argparse.ArgumentParser) -> None:
     """Add root/profile/config options shared by commands taking a campaign id."""
-    parser.add_argument("campaign_id", help="campaign identifier, unique id prefix or unique title")
+    parser.add_argument("campaign_id", help="campaign id, id prefix or title (latest match if several)")
     parser.add_argument("--root", type=Path, help="directory containing campaign folders")
     _add_campaign_config_options(parser)
 
@@ -407,7 +407,8 @@ def _parser() -> argparse.ArgumentParser:
         description=(
             "List cached job folders across every phase and experiment with phase,\n"
             "experiment, status, size and age. Filter with --phase, --experiment or\n"
-            "--key; campaign_id may be an exact id, unique id prefix or unique title."
+            "--key; campaign_id may be an exact id, id prefix or title (latest match\n"
+            "when several campaigns share it)."
         ),
         examples=(
             "krum cache list study-1 --root results/campaigns",
@@ -632,7 +633,7 @@ def _profile_for_control(args: argparse.Namespace, manifest: dict[str, Any], loa
 
 
 def _resolve_campaign_directory(reference: str, roots: Sequence[Path]) -> Path:
-    """Resolve an exact campaign id, unique id prefix or unique manifest title."""
+    """Resolve an exact campaign id, id prefix or title, preferring the latest match."""
     for root in roots:
         candidate = root / reference
         if (candidate / "manifest.json").is_file():
@@ -661,8 +662,16 @@ def _resolve_campaign_directory(reference: str, roots: Sequence[Path]) -> Path:
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:
-        names = ", ".join(sorted(path.name for path in matches))
-        raise ValueError(f"campaign {reference!r} is ambiguous; matches: {names}")
+
+        def created(path: Path) -> str:
+            try:
+                manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                return ""
+            return str(manifest.get("created") or "") if isinstance(manifest, Mapping) else ""
+
+        matches.sort(key=lambda path: (created(path), path.name))
+        return matches[-1]
     searched = ", ".join(str(root / reference) for root in roots)
     raise FileNotFoundError(f"campaign {reference!r} not found (searched: {searched})")
 

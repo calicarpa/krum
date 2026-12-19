@@ -384,11 +384,26 @@ class CacheCliTest(unittest.TestCase):
         self.assertEqual(len(entries), 2)
         self.assertEqual({entry["phase"] for entry in entries}, {"phase"})
         self.assertEqual({entry["experiment"] for entry in entries}, {"exp"})
-        # Campaign title resolves uniquely to this campaign directory.
+        # Campaign title resolves to the most recently created matching campaign.
+        old_dir = self.campaigns / "tui-cache-old"
+        old_dir.mkdir()
+        old_store = self.root / "old-store"
+        (old_store / "oldkey1234567890").mkdir(parents=True)
+        (old_dir / "manifest.json").write_text(
+            json.dumps({
+                "campaign": "tui-cache-old",
+                "title": "tui-cache",
+                "created": "2000-01-01T00:00:00+00:00",
+                "phases": [{"name": "phase", "experiments": [{"name": "exp", "store": str(old_store)}]}],
+            }),
+            encoding="utf-8",
+        )
         title_output = io.StringIO()
         with contextlib.redirect_stdout(title_output):
             self.assertEqual(main(["cache", "list", "tui-cache", "--root", str(self.campaigns), "--json"]), 0)
-        self.assertEqual(len(json.loads(title_output.getvalue())), 2)
+        title_entries = json.loads(title_output.getvalue())
+        self.assertEqual(len(title_entries), 2)
+        self.assertNotIn("oldkey1234567890", {entry["key"] for entry in title_entries})
         phase_output = io.StringIO()
         with contextlib.redirect_stdout(phase_output):
             self.assertEqual(

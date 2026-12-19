@@ -119,8 +119,9 @@ phase, experiment, status, size and age. Filter with ``--phase NAME``,
 output. ``clean`` requires at least one of ``--older-than DAYS``,
 ``--phase NAME``, ``--experiment NAME`` (repeatable) or ``--stale``; add
 ``--dry-run`` to preview. Only folders inside stores recorded in the manifest
-are considered. Campaign commands accepting ``CAMPAIGN_ID`` also resolve a
-unique id prefix or unique manifest title.
+are considered. Campaign commands accepting ``CAMPAIGN_ID`` also resolve an
+id prefix or manifest title; when several campaigns match, the most recently
+created one is used (pass the exact id to target another).
 
 ``krum profiles list|show``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^

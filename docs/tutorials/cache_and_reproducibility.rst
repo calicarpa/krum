@@ -72,8 +72,9 @@ Cleaning the cache safely
 
 Manifests record each phase's experiments and their store paths. ``krum cache
 list`` reports all job folders across those stores, with phase, experiment,
-status, size and age. The campaign argument can be an exact campaign id, a
-unique id prefix or a unique manifest title:
+status, size and age. The campaign argument can be an exact campaign id, an id
+prefix or a campaign title; when several campaigns match, the most recently
+created one is used:
 
 .. code-block:: bash
 
