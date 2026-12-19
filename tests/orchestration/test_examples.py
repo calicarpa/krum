@@ -30,16 +30,16 @@ class ExampleTest(unittest.TestCase):
         """Use a temporary working directory for relative example roots."""
         self.tmp = Path(tempfile.mkdtemp(prefix="krum-examples-"))
 
-    def test_campaign_minimal_plans(self) -> None:
-        """Minimal example declares five jobs across two independent experiments."""
+    def test_campaign_demo_plans(self) -> None:
+        """The single demo declares five slow jobs across two independent experiments."""
         with contextlib.chdir(self.tmp):
-            campaign = load_campaign(EXAMPLES / "campaign_minimal.py")
+            campaign = load_campaign(EXAMPLES / "campaign_demo.py")
             plan = build_plan(campaign)
         self.assertEqual(plan.total_jobs, 5)
         self.assertEqual(plan.runs, 5)
         self.assertEqual([item.experiment for item in plan.experiments], ["e1", "e2"])
-        self.assertEqual(plan.experiments[0].estimated_seconds, 4.5)
-        self.assertIsNone(plan.experiments[1].estimated_seconds)
+        self.assertEqual(plan.experiments[0].estimated_seconds, 90.0)
+        self.assertEqual(plan.experiments[1].estimated_seconds, 60.0)
 
     def test_campaign_multi_phase_has_two_phases(self) -> None:
         """Multi-phase example groups theory and applied experiments."""

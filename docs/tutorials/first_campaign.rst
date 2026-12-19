@@ -132,13 +132,16 @@ To force recomputation:
 6. Trigger a simulated failure
 ------------------------------
 
-The repository ships a transient-failure demo:
+The repository ships one runnable demo with slow jobs (about 30 seconds per
+job) and one transient failure:
 
 .. code-block:: bash
 
-   uv run krum run examples/campaign_failing_demo.py --force
+   uv run krum run examples/campaign_demo.py --force
 
-It fails once on ``seed=2``. While the failure panel waits:
+The first job fails once after about 10 seconds; retrying it succeeds and the
+rest of the demo keeps running for a couple of minutes. While the failure
+panel waits:
 
 - ``c`` cycles copy formats: Markdown → agent prompt → JSON;
 - ``r`` retries the failed job in place;
