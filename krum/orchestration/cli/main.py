@@ -40,6 +40,20 @@ def _add_campaign_lookup_options(parser: argparse.ArgumentParser) -> None:
     _add_campaign_config_options(parser)
 
 
+def _add_log_stream_options(parser: argparse.ArgumentParser) -> None:
+    """Add plain log stream filters shared by ``watch --logs`` and ``logs``."""
+    parser.add_argument("--phase", dest="phases", action="append", metavar="NAME", help="filter by phase (repeatable)")
+    parser.add_argument(
+        "--experiment",
+        dest="experiments",
+        action="append",
+        metavar="NAME",
+        help="filter by experiment (repeatable)",
+    )
+    parser.add_argument("--follow", "-f", action="store_true", help="keep following until the campaign finishes")
+    parser.add_argument("--no-prefix", action="store_true", help="omit the [phase/experiment] prefix")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="krum", description="Run and control krum campaigns of independent experiments."
@@ -113,22 +127,19 @@ def _parser() -> argparse.ArgumentParser:
     watch = subcommands.add_parser("watch", help="attach or replay a campaign's event stream")
     _add_campaign_lookup_options(watch)
     watch.add_argument(
+        "--logs",
+        action="store_true",
+        help="print retained job logs as plain lines instead of the live/TUI view",
+    )
+    watch.add_argument(
         "--no-tui", action="store_true", help="use the plain progress line instead of the interactive panel"
     )
     watch.add_argument("--summary-json", action="store_true", help="print the report as JSON on exit")
+    _add_log_stream_options(watch)
 
-    logs = subcommands.add_parser("logs", help="print job logs from a campaign event stream")
+    logs = subcommands.add_parser("logs", help="print job logs (alias for krum watch --logs)")
     _add_campaign_lookup_options(logs)
-    logs.add_argument("--phase", dest="phases", action="append", metavar="NAME", help="filter by phase (repeatable)")
-    logs.add_argument(
-        "--experiment",
-        dest="experiments",
-        action="append",
-        metavar="NAME",
-        help="filter by experiment (repeatable)",
-    )
-    logs.add_argument("--follow", "-f", action="store_true", help="keep following until the campaign finishes")
-    logs.add_argument("--no-prefix", action="store_true", help="omit the [phase/experiment] prefix")
+    _add_log_stream_options(logs)
 
     retry = subcommands.add_parser("retry", help="rerun failed/unstarted work of a campaign definition")
     _add_campaign_lookup_options(retry)
@@ -450,7 +461,25 @@ def _cmd_submit(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_campaign_logs(args: argparse.Namespace) -> int:
+    """Print retained log events using the shared plain stream options."""
+    handle = _load_handle(args)
+    for line in iter_campaign_logs(
+        handle.directory,
+        phases=args.phases,
+        experiments=args.experiments,
+        follow=args.follow,
+        prefix=not args.no_prefix,
+    ):
+        print(line)
+    return 0
+
+
 def _cmd_watch(args: argparse.Namespace) -> int:
+    if args.logs:
+        if args.summary_json:
+            raise ValueError("--logs cannot be combined with --summary-json")
+        return _print_campaign_logs(args)
     handle = _load_handle(args)
     env_state = _with_no_tui(args)
     try:
@@ -463,16 +492,7 @@ def _cmd_watch(args: argparse.Namespace) -> int:
 
 
 def _cmd_logs(args: argparse.Namespace) -> int:
-    handle = _load_handle(args)
-    for line in iter_campaign_logs(
-        handle.directory,
-        phases=args.phases,
-        experiments=args.experiments,
-        follow=args.follow,
-        prefix=not args.no_prefix,
-    ):
-        print(line)
-    return 0
+    return _print_campaign_logs(args)
 
 
 def _cmd_retry(args: argparse.Namespace) -> int:

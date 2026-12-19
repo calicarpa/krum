@@ -281,6 +281,7 @@ Every campaign persists append-only JSONL events (one file per experiment plus
    uv run krum watch <campaign-id> --summary-json
 
    uv run krum logs <campaign-id>
+   uv run krum watch <campaign-id> --logs
    uv run krum logs <campaign-id> --experiment e1 --follow
    uv run krum logs <campaign-id> --no-prefix > logs.txt
 
@@ -288,8 +289,9 @@ Every campaign persists append-only JSONL events (one file per experiment plus
    uv run krum report <campaign-id> --format md|json|html --output report.html
 
 ``watch`` is read-only: ``q`` detaches without stopping the campaign, and a
-completed campaign can be replayed. ``logs`` filters by phase/experiment and
-can follow until ``campaign_finished``. ``report`` builds a Markdown, JSON or
+completed campaign can be replayed. ``watch --logs`` (and its alias
+``krum logs``) filters by phase/experiment and can follow until
+``campaign_finished``. ``report`` builds a Markdown, JSON or
 self-contained HTML summary from the manifest, events and ``state.json``,
 including failed job details.
 

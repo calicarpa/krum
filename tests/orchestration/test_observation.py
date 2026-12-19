@@ -196,6 +196,29 @@ class ObservationCliTest(unittest.TestCase):
         raw = "\n".join(iter_campaign_logs(self.campaigns / "logs", experiments=["exp"], prefix=False))
         self.assertIn("hello log 1", raw)
 
+        watch_logs = io.StringIO()
+        with contextlib.redirect_stdout(watch_logs):
+            self.assertEqual(
+                main(["watch", "logs", "--root", str(self.campaigns), "--logs", "--no-prefix"]),
+                0,
+            )
+        self.assertIn("hello log 1", watch_logs.getvalue())
+        self.assertNotIn("[phase/exp]", watch_logs.getvalue())
+        watch_filtered = io.StringIO()
+        with contextlib.redirect_stdout(watch_filtered):
+            self.assertEqual(
+                main(["watch", "logs", "--root", str(self.campaigns), "--logs", "--experiment", "other"]),
+                0,
+            )
+        self.assertEqual(watch_filtered.getvalue(), "")
+        error = io.StringIO()
+        with contextlib.redirect_stderr(error):
+            self.assertEqual(
+                main(["watch", "logs", "--root", str(self.campaigns), "--logs", "--summary-json"]),
+                2,
+            )
+        self.assertIn("--logs cannot be combined with --summary-json", error.getvalue())
+
         stream = io.StringIO()
         report = watch_campaign(self.campaigns / "logs", progress=stream)
         self.assertEqual(report["status"], "done")

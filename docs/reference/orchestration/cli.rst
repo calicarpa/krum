@@ -52,14 +52,17 @@ Dry-run cache decisions, reasons and duration estimates. Flags: ``--phase``,
 
 Attach/replay a campaign from ``events/``. Flags: ``--root DIR``,
 ``--profile NAME``, ``--config PATH``, ``--no-tui``, ``--summary-json``.
+``--logs`` switches to plain job-log output and accepts ``--phase``,
+``--experiment`` (repeatable), ``--follow``/``-f`` and ``--no-prefix``.
 Read-only: ``q`` detaches; it never changes control files or submits jobs.
 
 ``krum logs CAMPAIGN_ID``
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Print captured ``log`` events. Flags: ``--root``, ``--profile``, ``--config``,
-``--phase``/``--experiment`` (repeatable), ``--follow``/``-f``,
-``--no-prefix`` (raw lines). Default prefix is ``[phase/experiment]``.
+Thin alias for ``krum watch CAMPAIGN_ID --logs``. Accepts ``--root``,
+``--profile``, ``--config``, ``--phase``/``--experiment`` (repeatable),
+``--follow``/``-f`` and ``--no-prefix`` (raw lines). Default prefix is
+``[phase/experiment]``.
 
 ``krum retry CAMPAIGN_ID``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -142,9 +145,9 @@ Automation tips
 ---------------
 
 Use ``krum plan --json`` before running, ``krum run --summary-json`` in CI,
-``krum watch --no-tui``/``krum logs --follow`` for logs, and ``krum status
---json`` for polling remote state. See :doc:`/tutorials/recipes` for complete
-examples.
+``krum watch --no-tui``/``krum watch --logs --follow`` (or the ``krum logs``
+alias) for logs, and ``krum status --json`` for polling remote state. See
+:doc:`/tutorials/recipes` for complete examples.
 
 API
 ---
