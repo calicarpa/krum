@@ -1,9 +1,9 @@
 """Single demo campaign for trying the krum CLI, TUI, retry and copy flows.
 
-Runs take a few minutes so there is time to exercise the panel. The first job
-fails once after a short delay; retry it with ``r`` (or ``s``/``q`` for skip
-and shell ``krum retry``) and the retry succeeds. Logs and live metric updates
-are printed throughout.
+Runs take about 10 seconds each. The first job crashes after 5 seconds; retry
+it with ``r`` (or ``s``/``q`` for skip and shell ``krum retry``) and the
+retry runs the full 10 seconds and succeeds. Logs and live metric updates are
+printed throughout.
 
 Run from the repository root in an interactive terminal:
 
@@ -29,8 +29,8 @@ from krum.orchestration import Campaign, Experiment, Metric, Orchestrator, Phase
 ROOT = Path(os.environ.get("KRUM_EXAMPLE_ROOT", "results/demo"))
 STATE = ROOT / ".demo-state"
 FAILED_ONCE = STATE / "failed-once"
-JOB_SECONDS = 30.0
-FAILURE_DELAY = 10.0
+JOB_SECONDS = 10.0
+FAILURE_DELAY = 5.0
 
 
 def work(seed: int, seconds: float = JOB_SECONDS) -> None:
