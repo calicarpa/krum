@@ -60,8 +60,11 @@ Slurm resources and setup:
      - Extra raw scheduler options.
 
 Precedence for execution: CLI flags > experiment ``resources`` > selected
-profile > backend defaults. Control commands use the backend recorded in
-``manifest.json`` and recover options from the named profile if available.
+profile > backend defaults. The Slurm backend applies ``Experiment.resources``
+as a per-experiment overlay on the profile when generating that experiment's
+sbatch script (and records the request in ``manifest.json`` / ``slurm_jobs``).
+Control commands use the backend recorded in ``manifest.json`` and recover
+options from the named profile if available.
 
 Environment variables
 ---------------------

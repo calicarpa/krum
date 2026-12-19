@@ -98,7 +98,25 @@ It is strictly read-only:
 - it never writes control files, state, submits or cancels jobs;
 - ``q`` only detaches;
 - replaying a completed campaign shows final counts/summary;
-- ``job_progress`` events update the last metric line.
+- ``job_progress`` events update the metric of their own job key, including
+  when several Slurm experiments emit interleaved events.
+
+Concurrent jobs
+---------------
+
+Experiments submitted in the same phase may run simultaneously. Events from
+multiple workers are merged by timestamp, but the tracker records each job by
+its key:
+
+- while several jobs are running, the status panel shows ``N running`` and the
+  focused job's own latest metric and elapsed time;
+- ``p`` (jobs view) lists each job with its state, parameters and a ``where``
+  column (host and visible GPUs when the worker recorded Slurm context);
+- ``Enter``/``t`` opens the selected job timeline showing its ``scope``
+  (phase/experiment), ``slurm`` host/job id/GPUs and its latest ``metric``;
+- out-of-order completion events (for example A starts, B starts, B finishes,
+  A finishes) update only the matching job while global counters remain
+  correct.
 
 Automatic metric readout
 ------------------------

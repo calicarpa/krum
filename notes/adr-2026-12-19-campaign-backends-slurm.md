@@ -174,3 +174,31 @@ Next (Lot 4+):
 - Slurm retry/resubmit, heartbeat and `sacct` timeout/OOM detection;
 - Slurm array/max-parallel scheduling and multi-host transport;
 - richer TUI selection/filter polish.
+
+## Addendum: per-experiment resources and parallel-job TUI
+
+`Experiment.resources` is now applied by `SlurmBackend` as a per-experiment
+overlay over the selected profile when generating `#SBATCH` options and script
+setup (`partition`, `account`, `qos`, `time`, `nodes`, `ntasks`,
+`cpus_per_task`, `mem`, `gres`/`gpus`, `sbatch_options`, `modules`, `setup`,
+`work_dir`, `python`, `worker_command`). Overriding either `gres` or `gpus`
+replaces the other. The request is recorded in manifest `slurm_jobs` entries,
+so one campaign can run theory on CPU and applied experiments on GPUs.
+
+`watch` and the TUI now track jobs by key instead of assuming a sequential
+drain. Concurrent workers can emit interleaved `job_started`, `job_progress`,
+`job_done` and `job_failed` events; each job keeps its own status, duration,
+latest metric, phase/experiment, host, Slurm job id and visible GPUs. The
+status panel shows `N running` when several jobs are active, the jobs view
+includes a host/GPU column, and the timeline shows per-job context and metric.
+Worker events and heartbeat files include host, Slurm job id, partition and
+`CUDA_VISIBLE_DEVICES` when available; `SlurmBackend.status` parses
+`squeue -o "%i %T %N %b"` for node/GRES details while remaining tolerant of
+two-column output, and exposes heartbeat host/GPU context.
+
+Multi-GPU *within a single experiment* remains unsupported: one worker runs one
+experiment process with a sequential orchestrator, without torchrun/DDP rank
+awareness or cross-rank aggregation. An experiment may request `gres=gpu:N`
+and use the devices itself, or independent experiments can each request one
+GPU in parallel. First-class multi-GPU needs a rank-aware launcher/worker
+protocol and per-rank event/metric handling.

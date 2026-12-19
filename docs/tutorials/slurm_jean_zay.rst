@@ -44,17 +44,69 @@ Example ``krum.toml`` in the project:
    sbatch_options = ["--hint=nomultithread"]
 
 For GPU experiments, create another profile with ``gres = "gpu:1"``,
-``partition = "gpu_p1"`` and a longer ``time``. Per-experiment overrides can
-also be declared in ``campaign.py``:
+``partition = "gpu_p1"`` and a longer ``time``. A single campaign can also mix
+CPU and GPU experiments: each experiment's ``resources`` mapping overrides the
+selected profile for that experiment only (partition, account, qos, time,
+nodes, ntasks, cpus_per_task, mem, gres/gpus, sbatch_options, modules, setup,
+work_dir, python and worker_command). ``gres`` and ``gpus`` replace each other
+when overridden. For example, keeping theory on CPU and running applied work on
+a GPU in the same campaign:
 
 .. code-block:: python
 
-   Experiment(
-       "e8 image barycenter",
-       build=build_e8,
-       finalize=finalize_e8,
-       resources={"partition": "gpu_p1", "gres": "gpu:1", "time": "04:00:00"},
-   )
+   def campaign() -> Campaign:
+       return Campaign(
+           "cpu-gpu-study",
+           [
+               Phase(
+                   "theory",
+                   [
+                       Experiment(
+                           "e1 exactness",
+                           build=build_e1,
+                           resources={"partition": "cpu_p1", "cpus_per_task": 4},
+                       ),
+                       Experiment(
+                           "e2 scaling",
+                           build=build_e2,
+                           resources={"partition": "cpu_p1", "time": "04:00:00"},
+                       ),
+                   ],
+               ),
+               Phase(
+                   "applied",
+                   [
+                       Experiment(
+                           "e8 image barycenter",
+                           build=build_e8,
+                           finalize=finalize_e8,
+                           resources={
+                               "partition": "gpu_p1",
+                               "gres": "gpu:1",
+                               "cpus_per_task": 8,
+                               "time": "04:00:00",
+                           },
+                       ),
+                   ],
+               ),
+           ],
+       )
+
+Experiments within a phase are submitted as independent jobs with their own
+sbatch options and can run concurrently. The generated script for each
+experiment reflects its overrides; inspect them with ``--dry-run``.
+
+Multi-GPU inside one experiment
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The worker executes one process per experiment and has no ``torchrun``/DDP
+rank launcher. A single experiment can request several GPUs with
+``resources={"partition": "gpu_p1", "gres": "gpu:2"}`` (or ``gpus=2``) and
+use the visible devices in its own code, but krum will not shard the job across
+ranks or aggregate per-rank metrics automatically. To run independent GPU
+experiments in parallel, keep them as separate experiments in the same phase
+with ``gres="gpu:1"`` each. True multi-GPU-per-experiment support requires a
+rank-aware launcher/worker protocol and remains on the roadmap.
 
 2. Dry-run and inspect the sbatch scripts
 -----------------------------------------
@@ -127,9 +179,14 @@ renders the same panels/views. No inbound sockets are needed.
    uv run krum resume study-1 --root ...    # scontrol resume
    uv run krum cancel study-1 --root ...    # scancel on job ids
 
-``status`` merges event state with ``squeue -h -j <ids> -o "%i %T"`` and falls
-back to ``sacct -n -P -j <ids> -o JobID,State,ExitCode`` for terminal states
-missing from the queue. Typical states to watch for:
+``status`` merges event state with
+``squeue -h -j <ids> -o "%i %T %N %b"`` and falls back to
+``sacct -n -P -j <ids> -o JobID,State,ExitCode`` for terminal states missing
+from the queue. Each job reporting includes its scheduler state, node and
+requested GRES/GPU (from ``squeue`` or the experiment resources) plus its
+heartbeat. Heartbeat files record host, Slurm job id, partition and visible
+GPUs when available, in addition to pid and timestamp. Typical states to watch
+for:
 
 - ``PENDING`` / ``RUNNING``: normal scheduling;
 - ``COMPLETED``: job finished (check event ``experiment_finished`` status);
@@ -167,5 +224,7 @@ environmental failures (timeout, OOM, node failure, missing file).
   a large sweep.
 - Check generated logs for module/env problems before launching many jobs.
 - Current backend submits one job per experiment (not a Slurm array); phases
-  are ordered, experiments within a phase may run concurrently. Multi-host and
-  job-level sharding remain future work.
+  are ordered, experiments within a phase may run concurrently. ``watch`` and
+  the TUI track concurrent jobs by key (running count, per-job timeline,
+  metrics and host/GPU details). Multi-host transport, rank-aware
+  multi-GPU-per-experiment launch and job-level sharding remain future work.

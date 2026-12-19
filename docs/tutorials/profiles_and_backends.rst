@@ -118,8 +118,10 @@ Precedence
 For a run: CLI flags (``--root`` etc.) > experiment ``resources``/metadata >
 selected profile > backend defaults. Control commands use the backend recorded
 in the campaign manifest and recover backend options from the profile name in
-configuration. Experiment ``resources`` are stored in the manifest and may be
-used by future backends.
+configuration. Experiment ``resources`` are stored in the manifest and applied
+by the Slurm backend as a per-experiment overlay on the profile (for example
+CPU partition for theory and GPU partition/GRES for applied experiments in the
+same campaign). Other backends may ignore them.
 
 Inspecting and validating
 -------------------------

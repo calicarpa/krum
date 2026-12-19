@@ -118,3 +118,24 @@ new API: existing simulations that push metrics get live progress for free.
 Next possible work: attempt-history UI view, heartbeat timeout alerts,
 sub-job sharding/multi-host transport, parallel experiment scheduling and
 event retention policy.
+
+## Addendum: parallel tournament TUI and worker context
+
+The event stream from parallel Slurm jobs is interleaved. `_Tracker` in
+`krum.orchestration.ui.progress` now resolves `mark_running`, `advance`,
+`job_metric`, `mark_cached`, `fail` and `retry_job` by job key. Each job entry
+keeps its latest metric and phase/experiment/host/Slurm/GPU metadata, while
+global completed/run/cache/failure counters stay correct. Out-of-order
+completion (A start, B start, B done, A done) updates only the matching job.
+
+`watch_campaign` forwards keyed metadata and metrics to the tracker and falls
+back cleanly for custom progress objects. Workers add event context (`host`
+from `SLURMD_NODENAME`/hostname, `SLURM_JOB_ID`, `SLURM_JOB_PARTITION`,
+`CUDA_VISIBLE_DEVICES`) and include it in heartbeat JSON. `SlurmBackend.status`
+reads optional node/GRES from `squeue` (format `%i %T %N %b`, tolerant of
+minimal two-column output) and reports heartbeat context alongside age.
+
+The TUI status panel shows `N running` with the focused job's own metric;
+the jobs view has a `where` column (host/GPU); the timeline shows scope and
+Slurm/GPU details. Multi-GPU inside one experiment still needs a distributed
+launcher and rank-aware worker, which is separate future work.
