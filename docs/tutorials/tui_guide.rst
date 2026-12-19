@@ -13,8 +13,8 @@ On a wide terminal, the panel uses the alternate screen (full height):
 
 - top/main area: recent logs in status view, or the active detail view;
 - bottom: pinned status panel with the Krum mark, installed version, current
-  state (``starting``, ``running``, ``paused``, ``failed``, ``stopping`` or
-  ``done``), campaign title, Rich progress bar,
+  state (``starting``, ``running``, ``pausing``, ``paused``, ``failed``,
+  ``stopping`` or ``done``), campaign title, Rich progress bar,
   counters, elapsed/ETA/seconds-per-job, current job, latest metric, notice
   and shortcut footer.
 
@@ -52,7 +52,8 @@ Shortcuts
    * - ``space``
      - Pause/resume before the next job (cooperative; current job finishes).
        For local campaigns this uses the same control files as ``krum pause``.
-       Paused time is excluded from elapsed, ETA and seconds-per-job.
+       The current job finishes first; once paused, elapsed and seconds-per-job
+       freeze, and paused time is excluded from ETA and the final summary.
    * - ``o``
      - Open the failing job folder, selected job folder, or campaign folder.
    * - ``c``

@@ -5,6 +5,8 @@ import io
 import json
 import os
 import tempfile
+import threading
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -134,7 +136,7 @@ class TuiControlsTest(unittest.TestCase):
             progress.mark_running("k1", "seed=1", Path("/tmp/job-k1"))
             progress._on_key(" ")
             self.assertTrue(progress._manual_paused)
-            self.assertIn("paused", progress._notice)
+            self.assertIn("pausing", progress._notice)
             progress._on_key(" ")
             self.assertFalse(progress._manual_paused)
             opened: list[Path] = []
@@ -281,7 +283,7 @@ class TuiControlsTest(unittest.TestCase):
             progress.mark_running("k1", "seed=1")
             self.assertIn("running", rendered())
             progress._on_key(" ")
-            self.assertIn("paused", rendered())
+            self.assertIn("pausing", rendered())
             progress._on_key(" ")
             progress.fail(Failure("k1", {"seed": 1}, "RuntimeError: boom"))
             self.assertIn("failed", rendered())
@@ -291,8 +293,8 @@ class TuiControlsTest(unittest.TestCase):
             self.assertIn("done", rendered())
             progress.close()
 
-    def test_pause_freezes_elapsed_and_seconds_per_job(self) -> None:
-        """Paused time is excluded from elapsed and seconds-per-job timers."""
+    def test_pause_freezes_timers_only_when_pause_hook_runs(self) -> None:
+        """Requesting pause keeps timers running until the current job's pause hook starts."""
         clock = [100.0]
         with (
             unittest.mock.patch.dict(
@@ -308,13 +310,27 @@ class TuiControlsTest(unittest.TestCase):
             self.assertAlmostEqual(progress.elapsed(), 10.0)
             self.assertAlmostEqual(progress.seconds_per_job(), 10.0)
             progress._on_key(" ")
-            clock[0] = 150.0
-            self.assertAlmostEqual(progress.elapsed(), 10.0)
-            self.assertAlmostEqual(progress.seconds_per_job(), 10.0)
-            progress._on_key(" ")
+            self.assertEqual(progress._state(), "pausing")
+            clock[0] = 130.0
+            self.assertAlmostEqual(progress.elapsed(), 30.0)
+            self.assertAlmostEqual(progress.seconds_per_job(), 30.0)
+            with unittest.mock.patch.object(progress, "_refresh"):
+                thread = threading.Thread(target=progress.pause, daemon=True)
+                thread.start()
+                deadline = time.time() + 2.0
+                while not progress._pause_active and time.time() < deadline:
+                    time.sleep(0.005)
+                self.assertTrue(progress._pause_active)
+                self.assertEqual(progress._state(), "paused")
+                clock[0] = 150.0
+                self.assertAlmostEqual(progress.elapsed(), 30.0)
+                self.assertAlmostEqual(progress.seconds_per_job(), 30.0)
+                progress._on_key(" ")
+                thread.join(timeout=2.0)
+                self.assertFalse(thread.is_alive())
             clock[0] = 160.0
-            self.assertAlmostEqual(progress.elapsed(), 20.0)
-            self.assertAlmostEqual(progress.seconds_per_job(), 20.0)
+            self.assertAlmostEqual(progress.elapsed(), 40.0)
+            self.assertAlmostEqual(progress.seconds_per_job(), 40.0)
             progress.close()
 
     def test_plain_progress_honours_no_color(self) -> None:

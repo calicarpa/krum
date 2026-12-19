@@ -410,7 +410,7 @@ bar, elapsed time, ETA computed from jobs that actually executed, average time
 per job, and the latest metric pushed through
 :meth:`~krum.orchestration.core.metrics.Metric.push`. Its title also shows the
 Krum mark, installed version and current state (``starting``, ``running``,
-``paused``, ``failed``, ``stopping`` or ``done``). Existing
+``pausing``, ``paused``, ``failed``, ``stopping`` or ``done``). Existing
 metric pushes feed ``job_progress`` events automatically (inline and through
 subprocess workers); no extra progress API is required. The terminal tab title
 also shows ``Krum · phase · experiment · i/N``.

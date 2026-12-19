@@ -452,6 +452,11 @@ class _Tracker:
         self._pause_started: float | None = None
         self._paused_total = 0.0
 
+    @property
+    def _pause_active(self) -> bool:
+        """Whether the pause timer is currently frozen."""
+        return self._pause_started is not None
+
     def set_paused(self, paused: bool) -> None:
         """Freeze or resume elapsed-time accounting while the campaign is paused."""
         now = perf_counter()
@@ -1028,12 +1033,14 @@ class RichProgress(_Tracker):
                     self._notice = "resume requested"
                 else:
                     self._control.request_pause()
-                    self.set_paused(True)
                     self._notice = "pausing before next job"
             else:
                 self._manual_paused = not self._manual_paused
-                self.set_paused(self._manual_paused)
-                self._notice = "paused" if self._manual_paused else "resumed"
+                if self._manual_paused:
+                    self._notice = "pausing before next job"
+                else:
+                    self.set_paused(False)
+                    self._notice = "resumed"
         elif key == "o":
             failure = self.failure
             job = self._timeline_job() if self._view in {"timeline", "jobs"} else self.focus_job()
@@ -1159,13 +1166,15 @@ class RichProgress(_Tracker):
         return lines or [""]
 
     def _state(self) -> str:
-        """Current panel state word such as starting, running, paused or failed."""
+        """Current panel state word such as starting, running, pausing or failed."""
         if self._waiting_failure:
             return "failed"
         if self._quit or (self._control is not None and self._control.cancel_requested()):
             return "stopping"
-        if self._manual_paused or (self._control is not None and self._control.pause_requested()):
+        if self._pause_active:
             return "paused"
+        if self._manual_paused or (self._control is not None and self._control.pause_requested()):
+            return "pausing"
         if self.failure is not None and not self.running_jobs() and self.failed:
             return "failed"
         if self.total > 0 and self.completed >= self.total:
@@ -1190,6 +1199,7 @@ class RichProgress(_Tracker):
         state_style = {
             "starting": "yellow",
             "running": "cyan",
+            "pausing": "yellow",
             "paused": "yellow",
             "failed": "red",
             "stopping": "yellow",
