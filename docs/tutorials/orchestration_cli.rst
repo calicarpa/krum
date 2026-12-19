@@ -13,7 +13,7 @@ The library and CLI are installed from the project or from PyPI:
 
 .. code-block:: bash
 
-   uv add --dev krum        # inside a project (recommended for running experiments)
+   uv add krum              # inside a project (recommended for running experiments)
    uv run krum --help
    # or, for the standalone CLI tool:
    uv tool install krum
