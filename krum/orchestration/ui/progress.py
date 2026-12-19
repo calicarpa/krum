@@ -310,6 +310,18 @@ class _JobEntry:
     gpus: str | None = None
 
 
+_ARROW_KEYS = {"A": "UP", "B": "DOWN", "C": "RIGHT", "D": "LEFT"}
+
+
+def _decode_escape(sequence: bytes) -> str | None:
+    """Decode a lone Escape or an arrow-key escape sequence."""
+    if sequence == b"\x1b":
+        return "\x1b"
+    if sequence.startswith((b"\x1b[", b"\x1bO")) and len(sequence) >= 3 and 0x40 <= sequence[-1] <= 0x7E:
+        return _ARROW_KEYS.get(chr(sequence[-1]))
+    return None
+
+
 class _KeyReader:
     """Read single keys from a terminal in cbreak mode on a daemon thread."""
 
@@ -365,11 +377,10 @@ class _KeyReader:
                 break
             if not data:
                 break
-            text = data.decode(errors="ignore")
-            if text == "\x1b":
-                # A lone Escape closes the current view; an escape sequence
-                # (arrow keys, Home/End, function keys) is ignored instead of
-                # being mistaken for a subsequent '[' or letter shortcut.
+            if data == b"\x1b":
+                # A lone Escape closes the current view; CSI/SS3 sequences
+                # (arrow keys, Home/End, function keys) are decoded together.
+                sequence = bytearray(data)
                 while True:
                     try:
                         more, _, _ = select.select([self._fd], [], [], 0.02)
@@ -383,11 +394,19 @@ class _KeyReader:
                         chunk = b""
                     if not chunk:
                         break
-                    if chunk.isalpha() or chunk == b"~":
-                        text = ""
+                    sequence.extend(chunk)
+                    if len(sequence) == 2 and sequence[1:2] not in (b"[", b"O"):
                         break
-                if not text:
+                    if len(sequence) >= 3 and 0x40 <= sequence[-1] <= 0x7E:
+                        break
+                    if len(sequence) > 8:
+                        break
+                decoded = _decode_escape(bytes(sequence))
+                if decoded is None:
                     continue
+                text = decoded
+            else:
+                text = data.decode(errors="ignore")
             try:
                 self._callback(text)
             except Exception:
@@ -915,7 +934,7 @@ class RichProgress(_Tracker):
                 self._log_filter = self._search_buffer
             elif key in {"\x7f", "\b"}:
                 self._search_buffer = self._search_buffer[:-1]
-            elif key.isprintable():
+            elif len(key) == 1 and key.isprintable():
                 self._search_buffer += key
             self._refresh()
             return
@@ -966,9 +985,9 @@ class RichProgress(_Tracker):
             else:
                 self._timeline_key = None
                 self._view = "timeline"
-        elif key == "j" and self._view == "jobs":
+        elif key in {"j", "DOWN"} and self._view == "jobs":
             self._move_selection(1)
-        elif key == "k" and self._view == "jobs":
+        elif key in {"k", "UP"} and self._view == "jobs":
             self._move_selection(-1)
         elif key == "/":
             self._view = "logs"
@@ -1235,7 +1254,7 @@ class RichProgress(_Tracker):
             ("/", "search logs"),
             ("y", "copy last log line"),
             ("p", "jobs and states"),
-            ("j / k", "select job in jobs view"),
+            ("j / k / ↑↓", "select job in jobs view"),
             ("Enter", "open selected job timeline"),
             ("t", "current/last timeline"),
             ("r", "retry failed job"),
@@ -1319,7 +1338,7 @@ class RichProgress(_Tracker):
         return Panel(
             Group(*parts),
             title="Jobs",
-            subtitle="j/k select · Enter timeline · Esc back · q quit",
+            subtitle="j/k/↑/↓ select · Enter timeline · Esc back · q quit",
             title_align="left",
             border_style="cyan",
             padding=(0, 1),

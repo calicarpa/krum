@@ -89,7 +89,7 @@ In a wide terminal you get the full-height panel with a wordmark, recent logs,
 live metrics and a pinned command footer. Try:
 
 - ``?`` for the shortcut help and ``Esc`` to return;
-- ``p`` for the jobs view, ``j``/``k`` to select, ``Enter`` for its timeline;
+- ``p`` for the jobs view, ``j``/``k`` or Up/Down to select, ``Enter`` for its timeline;
 - ``l`` for logs, ``/`` to search, ``y`` to copy the last matching line;
 - ``q`` to stop after the current job (remaining work stays unstarted).
 

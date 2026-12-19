@@ -188,7 +188,7 @@ class FullscreenTuiPtyTest(unittest.TestCase):
             session.send("?")
             self.assertIn("pty-demo", session.read_until("pty-demo").lower())
             session.send("p")
-            self.assertIn("j/k select", session.read_until("j/k select"))
+            self.assertIn("j/k/↑/↓ select", session.read_until("j/k/↑/↓ select"))
             session.send("\r")
             self.assertIn("Phases", session.read_until("Phases"))
             session.send("t")

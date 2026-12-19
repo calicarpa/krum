@@ -162,7 +162,7 @@ required in experiment code.
    * - ``q``
      - Stop the campaign after the current job.
    * - ``p``
-     - Open the jobs list; ``j``/``k`` select a job and ``Enter`` opens its
+     - Open the jobs list; ``j``/``k`` or Up/Down select a job and ``Enter`` opens its
        timeline.
    * - ``l``
      - Browse captured logs; ``/`` searches, ``y`` copies the last matching

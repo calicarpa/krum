@@ -58,7 +58,7 @@ class TuiControlsTest(unittest.TestCase):
         return RichProgress(2, 2, stream=FakeTTY())
 
     def test_jobs_selection_enter_timeline_and_title(self) -> None:
-        """Jobs view supports j/k, Enter opens timeline and context sets the title."""
+        """Jobs view supports j/k and arrows, Enter opens timeline and context sets the title."""
         with unittest.mock.patch.dict(
             os.environ, {"CI": "", "KRUM_NO_TUI": "", "KRUM_TUI": "", "TERM": "xterm-256color", "TTY_COMPATIBLE": "1"}
         ):
@@ -70,6 +70,10 @@ class TuiControlsTest(unittest.TestCase):
             progress.advance(ran=True, duration=0.1, description="seed=2")
             progress._on_key("p")
             self.assertEqual(progress._view, "jobs")
+            progress._on_key("UP")
+            self.assertEqual(progress._selected_key, "k1")
+            progress._on_key("DOWN")
+            self.assertEqual(progress._selected_key, "k2")
             progress._on_key("k")
             self.assertEqual(progress._selected_key, "k1")
             progress._on_key("\r")
@@ -80,6 +84,19 @@ class TuiControlsTest(unittest.TestCase):
             progress.set_context("theory", "e1", 0, 2)
             self.assertIn("\x1b]0;Krum · theory · e1 · 1/2\x07", stream.getvalue())
             progress.close()
+
+    def test_escape_sequences_decode_arrow_keys(self) -> None:
+        """CSI/SS3 arrow sequences decode to named keys; lone Escape stays Escape."""
+        from krum.orchestration.ui.progress import _decode_escape
+
+        self.assertEqual(_decode_escape(b"\x1b[A"), "UP")
+        self.assertEqual(_decode_escape(b"\x1b[B"), "DOWN")
+        self.assertEqual(_decode_escape(b"\x1b[C"), "RIGHT")
+        self.assertEqual(_decode_escape(b"\x1b[D"), "LEFT")
+        self.assertEqual(_decode_escape(b"\x1bOA"), "UP")
+        self.assertEqual(_decode_escape(b"\x1b[1;5B"), "DOWN")
+        self.assertEqual(_decode_escape(b"\x1b"), "\x1b")
+        self.assertIsNone(_decode_escape(b"\x1b[5~"))
 
     def test_log_search_and_copy(self) -> None:
         """Slash searches logs, Enter applies and y copies the last match."""

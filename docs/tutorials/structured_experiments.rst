@@ -418,7 +418,7 @@ also shows ``Krum · phase · experiment · i/N``.
 Interactive shortcuts:
 
 * ``q`` stops the campaign after the current job.
-* ``p`` lists jobs; ``j``/``k`` select one and ``Enter`` opens its timeline.
+* ``p`` lists jobs; ``j``/``k`` or Up/Down select one and ``Enter`` opens its timeline.
 * ``l`` browses captured logs; ``/`` searches, ``y`` copies the last matching
   line.
 * ``t`` / ``e`` open the current/last timeline / last failure.

@@ -35,7 +35,7 @@ Shortcuts
    * - ``q``
      - Stop the campaign after the current job (detach in ``watch`` mode).
    * - ``p``
-     - Toggle jobs list. ``j``/``k`` move the selection; ``Enter`` opens the
+     - Toggle jobs list. ``j``/``k`` or Up/Down move the selection; ``Enter`` opens the
        selected job timeline.
    * - ``l``
      - Toggle captured log history. In the logs view ``/`` enters search,
