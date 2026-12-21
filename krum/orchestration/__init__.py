@@ -73,6 +73,7 @@ from .campaign import (
     StageResult,
     read_events,
 )
+from .campaign.plan import CampaignPlan, ExperimentPlan, build_plan, plan_to_dict, render_plan
 from .campaign.watch import EventTailer, iter_campaign_logs, watch_campaign
 from .config import Profile, ProfileConfig, load_config, resolve_profile
 from .core.execution import Executed, InlineRunner, SubprocessRunner, execute_job
@@ -96,12 +97,14 @@ __all__ = [
     "CampaignControl",
     "CampaignEvent",
     "CampaignHandle",
+    "CampaignPlan",
     "CampaignResult",
     "DependencyTracker",
     "EventSink",
     "EventTailer",
     "Executed",
     "Experiment",
+    "ExperimentPlan",
     "ExperimentSubmission",
     "Hash",
     "HashError",
@@ -133,14 +136,17 @@ __all__ = [
     "SubprocessRunner",
     "TracingUnavailable",
     "bind_job",
+    "build_plan",
     "current_job",
     "execute_job",
     "get_backend",
     "iter_campaign_logs",
     "load_config",
     "owned_for",
+    "plan_to_dict",
     "read_events",
     "register_backend",
+    "render_plan",
     "resolve_profile",
     "static_key",
     "watch_campaign",

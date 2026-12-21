@@ -1,4 +1,4 @@
-"""Tests for campaign watch and log streaming."""
+"""Tests for campaign planning, watch, logs, retry, reports and summary JSON."""
 
 import contextlib
 import io
@@ -7,14 +7,22 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from krum.orchestration import Metric
+from krum.orchestration import Campaign, Experiment, Metric, Orchestrator, Phase
 from krum.orchestration.cli import main
+from krum.orchestration.plan import build_plan, plan_to_dict, render_plan
+from krum.orchestration.report import build_report
 from krum.orchestration.watch import iter_campaign_logs, watch_campaign
 
 
 def record(seed: int) -> None:
     """Record one metric quickly."""
     Metric("loss", dtype=float).push(0, float(seed))
+
+
+def talkative(seed: int) -> None:
+    """Print a job log and record a metric."""
+    print(f"hello log {seed}", flush=True)
+    record(seed)
 
 
 def _write_definition(directory: Path, body: str | None = None) -> Path:
@@ -39,8 +47,75 @@ def _write_definition(directory: Path, body: str | None = None) -> Path:
     return path
 
 
+class PlanTest(unittest.TestCase):
+    """Dry-run planning with cache reasons and duration estimates."""
+
+    def setUp(self) -> None:
+        """Create an isolated campaign root."""
+        self.root = Path(tempfile.mkdtemp(prefix="krum-plan-test-"))
+        self.store = self.root / "store"
+        self.campaigns = self.root / "campaigns"
+
+    def _campaign(self, *, count: int = 2) -> Campaign:
+        def build() -> Orchestrator:
+            orchestrator = Orchestrator(self.store, progress=False)
+            for seed in range(count):
+                orchestrator.run(record, seed=seed)
+            return orchestrator
+
+        return Campaign("plan-demo", [Phase("theory", [Experiment("e1", build)])], root=self.campaigns)
+
+    def test_plan_counts_cache_reasons_and_estimates(self) -> None:
+        """Plan reports misses, then cache reuse, then forced reruns with estimates."""
+        campaign = self._campaign()
+        fresh = build_plan(campaign)
+        self.assertEqual(fresh.total_jobs, 2)
+        self.assertEqual(fresh.runs, 2)
+        self.assertEqual(fresh.cached, 0)
+        experiment = fresh.experiments[0]
+        self.assertEqual(experiment.reasons, {"no recorded result": 2})
+        self.assertIsNone(experiment.estimated_seconds)
+        self.assertIsNone(fresh.estimated_seconds)
+        self.assertIn("no recorded result", render_plan(fresh))
+        self.assertEqual(plan_to_dict(fresh)["runs"], 2)
+
+        campaign.run(progress=False, campaign_id="first")
+        cached = build_plan(campaign)
+        self.assertEqual(cached.runs, 0)
+        self.assertEqual(cached.cached, 2)
+        self.assertEqual(cached.experiments[0].reasons, {})
+        self.assertEqual(cached.experiments[0].estimated_seconds, 0.0)
+
+        forced = build_plan(campaign, force=True)
+        self.assertEqual(forced.runs, 2)
+        self.assertEqual(forced.experiments[0].reasons, {"forced": 2})
+        self.assertIsNotNone(forced.experiments[0].estimated_seconds)
+        estimate = forced.experiments[0].estimated_seconds
+        assert estimate is not None
+        self.assertGreaterEqual(estimate, 0.0)
+        self.assertIn("forced (2)", render_plan(forced, verbose=True))
+
+    def test_plan_cli_json_and_text(self) -> None:
+        """The plan command renders human and machine-readable plans."""
+        definition = _write_definition(self.root)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = main(["plan", str(definition), "--json"])
+        self.assertEqual(code, 0)
+        data = json.loads(output.getvalue())
+        self.assertEqual(data["title"], "cli-obs")
+        self.assertEqual(data["total_jobs"], 2)
+        self.assertEqual(data["runs"], 2)
+        text_output = io.StringIO()
+        with contextlib.redirect_stdout(text_output):
+            self.assertEqual(main(["plan", str(definition)]), 0)
+        self.assertIn("Campaign plan", text_output.getvalue())
+        self.assertIn("no recorded result", text_output.getvalue())
+        self.assertIn("Total:", text_output.getvalue())
+
+
 class ObservationCliTest(unittest.TestCase):
-    """Exercise logs and watch from the CLI."""
+    """Exercise summary JSON, report, logs, watch and retry from the CLI."""
 
     def setUp(self) -> None:
         """Create a temporary project directory and campaign root."""
@@ -123,6 +198,130 @@ class ObservationCliTest(unittest.TestCase):
         with contextlib.redirect_stdout(empty):
             self.assertEqual(main(["campaign", "list", "--root", str(self.root / "missing")]), 0)
         self.assertIn("no campaigns found", empty.getvalue())
+
+    def test_retry_reruns_failed_job_and_reuses_completed_jobs(self) -> None:
+        """Retry reloads the stored definition, creates a new campaign and reuses done work."""
+        project = self.root / "project"
+        project.mkdir()
+        marker = project / "fail-once"
+        marker.touch()
+        definition = project / "experiment.py"
+        definition.write_text(
+            "\n".join([
+                "from pathlib import Path",
+                "from krum.orchestration import Campaign, Experiment, Metric, Orchestrator, Phase",
+                "def job(seed: int, marker: str) -> None:",
+                "    flag = Path(marker)",
+                "    if flag.exists():",
+                "        flag.unlink()",
+                "        raise RuntimeError('transient failure')",
+                "    Metric('loss', dtype=float).push(0, float(seed))",
+                "def build() -> Orchestrator:",
+                "    orch = Orchestrator(Path(__file__).with_name('store'), progress=False)",
+                "    orch.run(job, seed=1, marker=str(Path(__file__).with_name('ok-marker')))",
+                "    orch.run(job, seed=2, marker=str(Path(__file__).with_name('fail-once')))",
+                "    return orch",
+                "def campaign() -> Campaign:",
+                "    return Campaign('retry-demo', [Phase('phase', [Experiment('exp', build)])])",
+            ])
+            + "\n",
+            encoding="utf-8",
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            first = self._run_definition(definition, "first")
+        self.assertEqual(first, 1)
+        self.assertFalse(marker.exists())
+        directories_before = {path.name for path in self.campaigns.iterdir() if path.is_dir()}
+        self.assertEqual(directories_before, {"first"})
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            second = main([
+                "retry",
+                "first",
+                "--root",
+                str(self.campaigns),
+                "--no-progress",
+                "--campaign-id",
+                "retried",
+                "--summary-json",
+            ])
+        self.assertEqual(second, 0)
+        summary = json.loads(output.getvalue())
+        self.assertEqual(summary["campaign"], "retried")
+        self.assertEqual(summary["status"], "done")
+        self.assertEqual(summary["experiments"][0]["done"], 1)
+        self.assertEqual(summary["experiments"][0]["skipped"], 1)
+        self.assertTrue((self.campaigns / "retried" / "summary.json").is_file())
+        self.assertEqual(build_report(self.campaigns / "first")["status"], "failed")
+
+    def test_retry_without_definition_is_rejected(self) -> None:
+        """Old manifests without a definition path fail cleanly on retry."""
+        directory = self.campaigns / "legacy"
+        directory.mkdir(parents=True)
+        (directory / "manifest.json").write_text(
+            json.dumps({"campaign": "legacy", "title": "Legacy", "backend": "local", "profile": "local"}),
+            encoding="utf-8",
+        )
+        error = io.StringIO()
+        with contextlib.redirect_stderr(error):
+            code = main(["retry", "legacy", "--root", str(self.campaigns), "--no-progress"])
+        self.assertEqual(code, 2)
+        self.assertIn("no definition path", error.getvalue())
+
+    def test_cli_help_includes_descriptions_and_examples(self) -> None:
+        """Root and nested command help explain purpose, options and usage examples."""
+        cases = [
+            (["--help"], ("Run, observe and control", "krum watch", "KRUM_NO_TUI")),
+            (["run", "--help"], ("Run a campaign declaration", "krum run campaign.py --force")),
+            (["cache", "--help"], ("Inspect and prune", "krum cache clean")),
+            (["cache", "clean", "--help"], ("At least one selector", "--stale --dry-run")),
+            (["watch", "--help"], ("replay a completed one", "krum watch study-1 --logs --follow")),
+            (["campaign", "list", "--help"], ("List campaigns discovered", "--json")),
+            (["profiles", "show", "--help"], ("Show one profile's backend", "krum profiles show jean-zay")),
+        ]
+        for argv, snippets in cases:
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as caught:
+                main(argv)
+            self.assertEqual(caught.exception.code, 0)
+            text = output.getvalue()
+            for snippet in snippets:
+                self.assertIn(snippet, text)
+
+    def test_cli_without_command_prints_command_list(self) -> None:
+        """Bare krum and bare command groups print help with one line per command."""
+        for argv, expected in (
+            (
+                [],
+                (
+                    "USAGE krum",
+                    "OPTIONS",
+                    "COMMANDS",
+                    "Run a campaign declaration file locally",
+                    "Use krum <command> --help for more information about a command.",
+                ),
+            ),
+            (["cache"], ("USAGE krum cache", "COMMANDS", "List cached job folders", "Prune cached job folders")),
+            (["campaign"], ("USAGE krum campaign", "COMMANDS", "List campaigns under a campaign root")),
+            (["profiles"], ("USAGE krum profiles", "COMMANDS", "Show one profile")),
+        ):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(main(argv), 0)
+            text = output.getvalue()
+            for snippet in expected:
+                self.assertIn(snippet, text)
+        error = io.StringIO()
+        with contextlib.redirect_stderr(error):
+            self.assertEqual(main(["not-a-command"]), 2)
+        self.assertIn("Unknown command", error.getvalue())
+        self.assertIn("✗ Error · krum", error.getvalue())
+        missing = io.StringIO()
+        with contextlib.redirect_stderr(missing):
+            self.assertEqual(main(["cache", "clean"]), 2)
+        self.assertIn("Missing required argument(s): campaign_id", missing.getvalue())
+        self.assertIn("krum cache clean --help", missing.getvalue())
 
     def test_watch_follow_reads_live_events(self) -> None:
         """The event tailer handles appended chunks and incomplete lines."""
