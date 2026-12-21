@@ -48,16 +48,21 @@ class CompletionTest(unittest.TestCase):
     def test_commands_groups_and_options(self) -> None:
         """Root commands, group subcommands and options complete by prefix."""
         self.assertIn("completion", self._complete(""))
+        self.assertEqual(self._complete("cache", ""), ["list", "clean"])
         self.assertEqual(self._complete("profiles", ""), ["list", "show"])
-        options = self._complete("retry", "demo-study", "--")
-        self.assertIn("--root", options)
-        self.assertIn("--profile", options)
+        options = self._complete("cache", "list", "demo-study", "--")
+        self.assertIn("--phase", options)
+        self.assertIn("--json", options)
 
-    def test_dynamic_campaigns(self) -> None:
-        """Campaign ids and titles complete from manifests."""
-        campaign = self._complete("status", "--root", str(self.campaigns), "")
+    def test_dynamic_campaigns_phases_and_experiments(self) -> None:
+        """Campaign ids/titles and phase/experiment options complete from manifests."""
+        campaign = self._complete("cache", "list", "--root", str(self.campaigns), "")
         self.assertIn("demo-study", campaign)
         self.assertIn("demo-study-20261220-010101-abcd", campaign)
+        phases = self._complete("cache", "list", "demo-study", "--root", str(self.campaigns), "--phase", "")
+        self.assertEqual(phases, ["applied", "theory"])
+        experiments = self._complete("cache", "list", "demo-study", "--root", str(self.campaigns), "--experiment", "e")
+        self.assertEqual(experiments, ["e1 exactness", "e2 scaling", "e7"])
 
     def test_profile_and_definition_completion(self) -> None:
         """Profiles complete from configuration; definitions complete as Python files."""
