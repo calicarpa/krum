@@ -308,6 +308,12 @@ def get_backend(name: str) -> Backend:
     key = name.lower()
     if key in _BACKENDS:
         return _BACKENDS[key]
+    if key == "slurm":
+        from .slurm import SlurmBackend
+
+        backend = SlurmBackend()
+        register_backend(backend)
+        return backend
     try:
         from importlib.metadata import entry_points
 

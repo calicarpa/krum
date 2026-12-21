@@ -1,0 +1,8 @@
+# Default local profile for trying the repository demo.
+# Commands such as `krum campaign list`, `krum cache list`, `krum logs`,
+# `krum watch` and `krum report` find demo campaigns under this root.
+default_profile = "local"
+
+[profiles.local]
+backend = "local"
+campaign_dir = "results/demo/campaigns"
