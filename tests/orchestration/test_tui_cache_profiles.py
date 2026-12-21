@@ -13,9 +13,10 @@ from pathlib import Path
 from typing import Any
 
 from krum import __version__
-from krum.orchestration import Metric, Orchestrator
+from krum.orchestration import Campaign, Experiment, Metric, Orchestrator, Phase
 from krum.orchestration.campaign.cache import campaign_cache_entries
 from krum.orchestration.cli import main
+from krum.orchestration.plan import build_plan
 from krum.orchestration.progress import Failure, PlainProgress, RichProgress
 
 
@@ -432,6 +433,32 @@ class CacheCliTest(unittest.TestCase):
                 "--no-progress",
             ])
         self.assertEqual(code, 0)
+
+    def test_manifest_metadata_store_and_expected_estimate(self) -> None:
+        """Manifest keeps metadata/store and plans use expected_seconds as fallback."""
+        manifest = json.loads((self.campaigns / "c1" / "manifest.json").read_text(encoding="utf-8"))
+        experiment = manifest["phases"][0]["experiments"][0]
+        self.assertEqual(experiment["description"], "demo")
+        self.assertEqual(experiment["tags"], ["fast"])
+        self.assertEqual(experiment["expected_seconds"], 2.0)
+        self.assertEqual(Path(experiment["store"]).resolve(), (self.root / "store").resolve())
+        campaign = Campaign(
+            "expected-only",
+            [
+                Phase(
+                    "p",
+                    [
+                        Experiment(
+                            "e",
+                            lambda: _empty_orchestrator(self.root / "fresh-store"),
+                            expected_seconds=3.5,
+                        )
+                    ],
+                )
+            ],
+        )
+        plan = build_plan(campaign)
+        self.assertEqual(plan.experiments[0].estimated_seconds, 7.0)  # type: ignore[union-attr]
 
     def test_cache_list_filters_phases_experiments_keys_and_titles(self) -> None:
         """Cache list covers whole campaigns and filters by phase, experiment, key or title."""

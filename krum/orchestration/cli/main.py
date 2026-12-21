@@ -19,6 +19,7 @@ from ..backends import CampaignHandle, get_backend
 from ..campaign import Campaign, Phase
 from ..campaign.cache import campaign_cache_entries, clean_cache, current_keys_from_campaign
 from ..campaign.loader import load_campaign
+from ..campaign.plan import build_plan, plan_to_dict
 from ..campaign.report import build_report, report_json
 from ..campaign.submit import submit_campaign
 from ..campaign.watch import iter_campaign_logs, watch_campaign
@@ -106,6 +107,72 @@ def _friendly_usage_message(message: str) -> str:
             return f"Unknown command: {after.strip()}"
         return f"Unknown value for {subject}: {after.strip()}"
     return text
+
+
+def _format_plan_seconds(seconds: float | None) -> str:
+    """Format a plan duration compactly."""
+    if seconds is None:
+        return "unknown"
+    if seconds < 60:
+        return f"{seconds:.2f} s"
+    minutes, rest = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{int(minutes)}m {rest:04.1f}s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{int(hours)}h {int(minutes):02d}m {rest:02.0f}s"
+
+
+def _print_plan_table(plan: Any, *, verbose: bool) -> None:
+    """Render a dry-run campaign plan as Rich tables."""
+    from rich.console import Console
+    from rich.text import Text
+
+    console = Console()
+    table = _new_table(f"Campaign plan · {plan.title}", expand=True)
+    table.add_column("phase", no_wrap=True, overflow="ellipsis")
+    table.add_column("experiment", no_wrap=True, overflow="ellipsis")
+    table.add_column("jobs", justify="right", no_wrap=True)
+    table.add_column("to run", justify="right", no_wrap=True)
+    table.add_column("cached", justify="right", no_wrap=True)
+    table.add_column("estimate", justify="right", no_wrap=True)
+    table.add_column("reasons", overflow="ellipsis", ratio=1)
+    for phase_name, experiments in plan.phases:
+        for item in experiments:
+            reasons = " · ".join(f"{reason} ({count})" for reason, count in sorted(item.reasons.items()))
+            table.add_row(
+                str(phase_name),
+                str(item.experiment),
+                str(item.total_jobs),
+                Text(str(item.runs), style="cyan" if item.runs else "dim"),
+                str(item.cached),
+                _format_plan_seconds(item.estimated_seconds),
+                Text(reasons or "—", style="" if reasons else "dim"),
+            )
+    console.print(table)
+    if verbose:
+        decisions = _new_table("Decisions", expand=True)
+        decisions.add_column("phase", no_wrap=True, overflow="ellipsis")
+        decisions.add_column("experiment", no_wrap=True, overflow="ellipsis")
+        decisions.add_column("action", no_wrap=True)
+        decisions.add_column("key", no_wrap=True)
+        decisions.add_column("reasons", overflow="ellipsis", ratio=1)
+        for phase_name, experiments in plan.phases:
+            for item in experiments:
+                for decision in item.decisions:
+                    reasons = "; ".join(getattr(decision, "reasons", ())) or "—"
+                    action = str(getattr(decision, "action", decision))
+                    decisions.add_row(
+                        str(phase_name),
+                        str(item.experiment),
+                        Text(action, style="cyan" if action == "run" else "dim"),
+                        str(getattr(decision, "key", ""))[:16],
+                        Text(reasons, style="dim" if reasons == "—" else ""),
+                    )
+        console.print(decisions)
+    console.print(
+        f"[bold]Total:[/] {plan.total_jobs} jobs · {plan.runs} to run · "
+        f"{plan.cached} cached · estimate {_format_plan_seconds(plan.estimated_seconds)}"
+    )
 
 
 def _print_campaign_result(result: Any) -> None:
@@ -249,6 +316,7 @@ def _parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             "Examples:\n"
+            "  krum plan campaign.py --verbose\n"
             "  krum run campaign.py\n"
             "  krum campaign list\n"
             "  krum watch <campaign-id>\n"
@@ -307,6 +375,35 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--summary-json", action="store_true", help="print the final report as JSON on stdout")
     run.add_argument("--bell", action="store_true", help="ring the terminal bell when the campaign finishes")
     _add_campaign_config_options(run)
+
+    plan = _add_parser(
+        subcommands,
+        "plan",
+        help="show what a campaign would run, without executing it",
+        description=(
+            "Dry-run a campaign: show cache decisions, run counts, reasons and\n"
+            "duration estimates without executing jobs or creating a campaign."
+        ),
+        examples=(
+            "krum plan campaign.py",
+            "krum plan campaign.py --verbose",
+            "krum plan campaign.py --phase theory --experiment e1 --json",
+        ),
+    )
+    plan.add_argument("definition", type=Path, help="Python file defining campaign()")
+    plan.add_argument(
+        "--phase", dest="phases", action="append", metavar="NAME", help="plan only this phase (repeatable)"
+    )
+    plan.add_argument(
+        "--experiment",
+        dest="experiments",
+        action="append",
+        metavar="NAME",
+        help="plan only this experiment (repeatable)",
+    )
+    plan.add_argument("--verbose", action="store_true", help="show every job decision and cache reason")
+    plan.add_argument("--json", action="store_true", dest="as_json", help="print the plan as JSON")
+    _add_campaign_config_options(plan)
 
     submit = _add_parser(
         subcommands,
@@ -901,6 +998,18 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return 1 if result.status == "failed" else 0
 
 
+def _cmd_plan(args: argparse.Namespace) -> int:
+    campaign = load_campaign(args.definition)
+    if args.profile is not None or args.config is not None:
+        resolve_profile(args.profile, config=args.config)
+    plan = build_plan(campaign, phases=args.phases, experiments=args.experiments)
+    if args.as_json:
+        print(json.dumps(plan_to_dict(plan), indent=2, default=str))
+    else:
+        _print_plan_table(plan, verbose=args.verbose)
+    return 0
+
+
 def _cmd_submit(args: argparse.Namespace) -> int:
     campaign = load_campaign(args.definition)
     profile = resolve_profile(args.profile, config=args.config)
@@ -1488,11 +1597,9 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     if args.definition is not None:
         try:
             campaign = load_campaign(args.definition)
-            experiments = sum(len(phase.experiments) for phase in campaign.phases)
+            plan = build_plan(campaign)
             report(
-                "ok",
-                "definition",
-                f"{args.definition} ({len(campaign.phases)} phase(s), {experiments} experiment(s))",
+                "ok", "definition", f"{args.definition} ({len(plan.experiments)} experiment(s), {plan.total_jobs} jobs)"
             )
         except Exception as error:
             report("fail", "definition", str(error))
@@ -1520,6 +1627,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
 _COMPLETION_COMMANDS = (
     "run",
+    "plan",
     "submit",
     "watch",
     "logs",
@@ -1536,7 +1644,7 @@ _COMPLETION_COMMANDS = (
 )
 _COMPLETION_GROUPS = {"campaign": ("list",), "cache": ("list", "clean"), "profiles": ("list", "show")}
 _COMPLETION_CAMPAIGN_COMMANDS = {"watch", "logs", "retry", "pause", "resume", "cancel", "status"}
-_COMPLETION_DEFINITION_COMMANDS = {"run", "submit"}
+_COMPLETION_DEFINITION_COMMANDS = {"run", "plan", "submit"}
 _COMPLETION_VALUE_OPTIONS = {
     "--phase",
     "--experiment",
@@ -1890,6 +1998,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     dispatch: dict[str, Any] = {
         "run": _cmd_run,
+        "plan": _cmd_plan,
         "submit": _cmd_submit,
         "watch": _cmd_watch,
         "logs": _cmd_logs,
