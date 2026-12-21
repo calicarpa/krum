@@ -374,6 +374,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--summary-json", action="store_true", help="print the final report as JSON on stdout")
     run.add_argument("--bell", action="store_true", help="ring the terminal bell when the campaign finishes")
+    run.add_argument("--keep-going", action="store_true", help="continue with later experiments after a failure")
     _add_campaign_config_options(run)
 
     plan = _add_parser(
@@ -553,6 +554,7 @@ def _parser() -> argparse.ArgumentParser:
     retry.add_argument("--no-progress", action="store_true", help="disable the live display; still write events")
     retry.add_argument("--summary-json", action="store_true", help="print the final report as JSON")
     retry.add_argument("--bell", action="store_true", help="ring the terminal bell when the retry finishes")
+    retry.add_argument("--keep-going", action="store_true", help="continue with later experiments after a failure")
     retry.add_argument("--detach", action="store_true", help="return after resubmitting a remote campaign")
     retry.add_argument(
         "--auto-retry",
@@ -985,6 +987,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 backend=profile.backend,
                 profile=profile.name,
                 definition=args.definition,
+                keep_going=bool(args.keep_going),
             )
     finally:
         _restore_no_tui(env_state)
@@ -1176,6 +1179,7 @@ def _cmd_retry(args: argparse.Namespace) -> int:
                 backend=backend,
                 profile=profile_name,
                 definition=definition,
+                keep_going=bool(args.keep_going),
             )
     finally:
         _restore_no_tui(env_state)

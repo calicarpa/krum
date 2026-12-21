@@ -184,7 +184,12 @@ class Metric:
         Returns:
             Whether a row was written.
         """
-        return self._sink.push(step, value, skip_if_exists=skip_if_exists)
+        written = self._sink.push(step, value, skip_if_exists=skip_if_exists)
+        if written:
+            from .live import report_metric
+
+            report_metric(self._name, step, value)
+        return written
 
 
 class MetricTable(ABC):

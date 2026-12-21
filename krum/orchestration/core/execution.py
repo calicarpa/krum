@@ -25,6 +25,7 @@ from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import ExitStack
 from multiprocessing import get_context
+from pathlib import Path
 from traceback import format_exc
 from types import TracebackType
 from typing import Any, Self
@@ -119,11 +120,21 @@ def execute_job(
     recorder = MetricRecorder(path)
     error = None
     tracker = DependencyTracker(owned) if trace else None
+    progress_path = Path(str(path) + ".progress.jsonl")
+
+    def emit_progress(name: str, step: Any, value: Any) -> None:
+        from .live import write_progress_item
+
+        write_progress_item(progress_path, name, step, value)
+
     try:
         with ExitStack() as stack:
             if tracker is not None:
                 stack.enter_context(tracker)
             stack.enter_context(bind_job(recorder))
+            from .live import progress_callback
+
+            stack.enter_context(progress_callback(emit_progress))
             callable(**params)
     except Exception:
         error = format_exc()
@@ -240,10 +251,29 @@ class SubprocessRunner:
         unusable; it is discarded so that the next job starts from a fresh one,
         and the death is reported as that job failing.
         """
+        progress_path = Path(str(writer.path) + ".progress.jsonl")
+        try:
+            progress_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        from .live import read_progress_items, report_metric
+
         try:
             submitted = self.executor().submit(
                 execute_job, str(writer.path), callable, params, self._owned, self._trace
             )
+            offset = 0
+            while not submitted.done():
+                offset, items = read_progress_items(progress_path, offset)
+                for name, step, value in items:
+                    report_metric(name, step, value)
+                if not submitted.done():
+                    import time
+
+                    time.sleep(0.05)
+            offset, items = read_progress_items(progress_path, offset)
+            for name, step, value in items:
+                report_metric(name, step, value)
             result = submitted.result()
         except BrokenProcessPool:
             self.close()
@@ -258,6 +288,10 @@ class SubprocessRunner:
                 "the experiment and every parameter must be picklable, which means reachable "
                 "at module level rather than defined inside another function"
             ) from error
+        try:
+            progress_path.unlink(missing_ok=True)
+        except OSError:
+            pass
         writer.adopt(result["metrics"])
         return Executed(result["error"], called=result["called"])
 

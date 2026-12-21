@@ -621,7 +621,14 @@ class Orchestrator:
                     writer = self._store.writer(key, manifest)
                     started = perf_counter()
                     try:
-                        with capture_job_output(display):
+                        from .live import progress_callback
+
+                        def metric_callback(name: str, step: Any, value: Any) -> None:
+                            metric = getattr(display, "metric", None)
+                            if callable(metric):
+                                metric(name, step, value)
+
+                        with progress_callback(metric_callback), capture_job_output(display):
                             executed = runner.run(writer, pending.callable, pending.params)
                     except BaseException:
                         # Interrupted rather than failed: leave no marker, so that the
