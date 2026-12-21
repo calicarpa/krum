@@ -641,6 +641,24 @@ class StageProgress:
             self.skip_requested = True
         return action
 
+    def metric(self, name: str, step: Any, value: Any) -> None:
+        """Emit a live job-progress event and forward it to the shared UI."""
+        self._emit(
+            "job_progress",
+            key=self._active_key,
+            name=str(name),
+            step=_json_safe(step),
+            value=_json_safe(value),
+            attempt=self._attempts.get(self._active_key or "", 1),
+        )
+        forward_job = getattr(self._ui, "job_metric", None)
+        if callable(forward_job):
+            forward_job(self._active_key or "", str(name), step, value)
+            return
+        forward = getattr(self._ui, "metric", None)
+        if callable(forward):
+            forward(str(name), step, value)
+
     def retry_job(self, key: str) -> None:
         """Emit ``job_retry`` and reset the job in the shared panel."""
         self._emit("job_retry", key=key, attempt=self._attempts.get(key, 1))
@@ -782,6 +800,7 @@ class Campaign:
         backend: str = "local",
         profile: str | None = None,
         definition: Path | str | None = None,
+        keep_going: bool = False,
     ) -> CampaignResult:
         """Run every selected phase and experiment in order.
 
@@ -796,6 +815,8 @@ class Campaign:
             profile: Profile name recorded with the campaign for control commands.
             definition: Path of the declaration file, recorded so ``krum retry``
                 can reload the same campaign later.
+            keep_going: Continue with later experiments after a failure instead
+                of stopping the campaign immediately.
 
         Returns:
             The per-stage campaign result.
@@ -958,7 +979,8 @@ class Campaign:
                         )
                         had_failure = True
                         phase_status = "failed"
-                        if not stage_progress.skip_requested:
+                        keep = keep_going or stage_progress.skip_requested
+                        if not keep:
                             failure = error
                             status = "failed"
                             stopped = True
@@ -993,11 +1015,14 @@ class Campaign:
                             )
                             had_failure = True
                             phase_status = "failed"
-                            failure = error
-                            status = "failed"
-                            stopped = True
-                            control.update(status="failed", phase=phase_name, experiment=experiment.name)
-                            break
+                            if not keep_going:
+                                failure = error
+                                status = "failed"
+                                stopped = True
+                                control.update(status="failed", phase=phase_name, experiment=experiment.name)
+                                break
+                            control.update(status="running", phase=phase_name, experiment=experiment.name)
+                            continue
                     record_stage(sink, phase_name, experiment, status="done", seconds=seconds, summary=summary)
                     phase_completed += 1
                     processed += 1
