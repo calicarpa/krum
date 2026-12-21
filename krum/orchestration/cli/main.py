@@ -20,7 +20,7 @@ from ..campaign import Campaign, Phase
 from ..campaign.cache import campaign_cache_entries, clean_cache, current_keys_from_campaign
 from ..campaign.loader import load_campaign
 from ..campaign.plan import build_plan, plan_to_dict
-from ..campaign.report import build_report, report_json
+from ..campaign.report import build_report, render_html, render_markdown, report_json
 from ..campaign.submit import submit_campaign
 from ..campaign.watch import iter_campaign_logs, watch_campaign
 from ..config import Profile, ProfileConfig, load_config, resolve_profile
@@ -321,6 +321,7 @@ def _parser() -> argparse.ArgumentParser:
             "  krum campaign list\n"
             "  krum watch <campaign-id>\n"
             "  krum logs <campaign-id> --follow\n"
+            "  krum report <campaign-id> --format html -o report.html\n"
             "  krum submit campaign.py --profile jean-zay --dry-run\n\n"
             "Environment:\n"
             "  KRUM_PROFILE=NAME      default profile name\n"
@@ -704,6 +705,24 @@ def _parser() -> argparse.ArgumentParser:
     doctor.add_argument(
         "--config", type=Path, metavar="PATH", help="read profiles only from this TOML, JSON or YAML file"
     )
+
+    report = _add_parser(
+        subcommands,
+        "report",
+        help="render a campaign report from its persisted events",
+        description=(
+            "Render a report from the manifest, JSONL events and state snapshot.\n"
+            "Outputs Markdown, JSON or a self-contained HTML document."
+        ),
+        examples=(
+            "krum report study-1",
+            "krum report study-1 --format json",
+            "krum report study-1 --format html --output report.html",
+        ),
+    )
+    _add_campaign_lookup_options(report)
+    report.add_argument("--format", choices=("md", "json", "html"), default="md", help="report format (default: md)")
+    report.add_argument("--output", "-o", type=Path, help="write the report to this file instead of stdout")
 
     control_commands = {
         "pause": (
@@ -1259,6 +1278,23 @@ def _cmd_campaign(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_report(args: argparse.Namespace) -> int:
+    handle = _load_handle(args)
+    report = build_report(handle.directory)
+    if args.format == "json":
+        text = report_json(report) + "\n"
+    elif args.format == "html":
+        text = render_html(report)
+    else:
+        text = render_markdown(report)
+    if args.output is not None:
+        args.output.write_text(text, encoding="utf-8")
+        print(f"wrote {args.output}")
+    else:
+        print(text, end="")
+    return 0
+
+
 def _new_table(title: str, *, expand: bool = False) -> Any:
     """Create a consistent Rich table used by CLI human-readable output."""
     from rich import box
@@ -1640,6 +1676,7 @@ _COMPLETION_COMMANDS = (
     "cache",
     "profiles",
     "doctor",
+    "report",
     "pause",
     "resume",
     "cancel",
@@ -1647,7 +1684,7 @@ _COMPLETION_COMMANDS = (
     "completion",
 )
 _COMPLETION_GROUPS = {"campaign": ("list",), "cache": ("list", "clean"), "profiles": ("list", "show")}
-_COMPLETION_CAMPAIGN_COMMANDS = {"watch", "logs", "retry", "pause", "resume", "cancel", "status"}
+_COMPLETION_CAMPAIGN_COMMANDS = {"watch", "logs", "retry", "report", "pause", "resume", "cancel", "status"}
 _COMPLETION_DEFINITION_COMMANDS = {"run", "plan", "submit"}
 _COMPLETION_VALUE_OPTIONS = {
     "--phase",
@@ -1656,6 +1693,9 @@ _COMPLETION_VALUE_OPTIONS = {
     "--profile",
     "--config",
     "--campaign-id",
+    "--format",
+    "--output",
+    "-o",
     "--older-than",
     "--key",
 }
@@ -1817,6 +1857,10 @@ def _completion_option_values(option: str, prefix: str, tokens: Sequence[str]) -
         return _completion_paths(prefix, dirs_only=True)
     if option in {"--phase", "--experiment"}:
         return _completion_phase_or_experiment(option, prefix, tokens)
+    if option == "--format":
+        return [value for value in ("md", "json", "html") if value.startswith(prefix)]
+    if option in {"--output", "-o"}:
+        return _completion_paths(prefix)
     return []
 
 
@@ -2008,6 +2052,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "logs": _cmd_logs,
         "campaign": _cmd_campaign,
         "retry": _cmd_retry,
+        "report": _cmd_report,
         "cache": _cmd_cache,
         "profiles": _cmd_profiles,
         "doctor": _cmd_doctor,

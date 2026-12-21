@@ -1,7 +1,7 @@
 Storage
 =======
 
-.. automodule:: krum.orchestration.storage
+.. automodule:: krum.orchestration.core.storage
    :members:
    :undoc-members:
    :show-inheritance:

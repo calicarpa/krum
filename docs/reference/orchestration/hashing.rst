@@ -1,7 +1,7 @@
 Hashing
 =======
 
-.. automodule:: krum.orchestration.hashing
+.. automodule:: krum.orchestration.core.hashing
    :members:
    :undoc-members:
    :show-inheritance:

@@ -10,7 +10,7 @@ from pathlib import Path
 from krum.orchestration import Campaign, Experiment, Metric, Orchestrator, Phase
 from krum.orchestration.cli import main
 from krum.orchestration.plan import build_plan, plan_to_dict, render_plan
-from krum.orchestration.report import build_report
+from krum.orchestration.report import build_report, render_html, render_markdown, report_json
 from krum.orchestration.watch import iter_campaign_logs, watch_campaign
 
 
@@ -129,6 +129,57 @@ class ObservationCliTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             return main(args)
 
+    def test_summary_json_and_report_formats(self) -> None:
+        """A run writes summary.json; report renders md/json/html and output file."""
+        definition = _write_definition(self.root)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            code = main([
+                "run",
+                str(definition),
+                "--root",
+                str(self.campaigns),
+                "--campaign-id",
+                "summary",
+                "--no-progress",
+                "--summary-json",
+            ])
+        self.assertEqual(code, 0)
+        summary = json.loads(output.getvalue())
+        self.assertEqual(summary["campaign"], "summary")
+        self.assertEqual(summary["status"], "done")
+        self.assertEqual(summary["experiments"][0]["status"], "done")
+        self.assertEqual(summary["experiments"][0]["done"], 2)
+        saved = json.loads((self.campaigns / "summary" / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["campaign"], "summary")
+        self.assertEqual(saved["definition"], str(definition.resolve()))
+
+        report_json_output = io.StringIO()
+        with contextlib.redirect_stdout(report_json_output):
+            self.assertEqual(main(["report", "summary", "--root", str(self.campaigns), "--format", "json"]), 0)
+        parsed = json.loads(report_json_output.getvalue())
+        self.assertEqual(parsed["campaign"], "summary")
+        self.assertEqual(parsed["totals"]["done"], 2)
+        self.assertEqual(parsed["experiments"][0]["experiment"], "exp")
+
+        for fmt, expected in (("md", "# Campaign summary"), ("html", "<!doctype html>")):
+            out = self.root / f"report.{fmt}"
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    main([
+                        "report",
+                        "summary",
+                        "--root",
+                        str(self.campaigns),
+                        "--format",
+                        fmt,
+                        "--output",
+                        str(out),
+                    ]),
+                    0,
+                )
+            self.assertIn(expected, out.read_text(encoding="utf-8"))
+
     def test_logs_command_and_watch_replay(self) -> None:
         """Logs can be printed/filtered and watch replays events through the display."""
         definition = _write_definition(self.root)
@@ -198,6 +249,34 @@ class ObservationCliTest(unittest.TestCase):
         with contextlib.redirect_stdout(empty):
             self.assertEqual(main(["campaign", "list", "--root", str(self.root / "missing")]), 0)
         self.assertIn("no campaigns found", empty.getvalue())
+
+    def test_report_failure_content(self) -> None:
+        """A failed report includes the failed experiment and job failure details."""
+        definition = _write_definition(
+            self.root,
+            "\n".join([
+                "from pathlib import Path",
+                "from krum.orchestration import Campaign, Experiment, Orchestrator, Phase",
+                "def broken(seed: int) -> None:",
+                "    raise RuntimeError('report boom')",
+                "def build() -> Orchestrator:",
+                "    orch = Orchestrator(Path(__file__).with_name('fail-store'), progress=False)",
+                "    orch.run(broken, seed=1)",
+                "    return orch",
+                "def campaign() -> Campaign:",
+                "    return Campaign('failing', [Phase('phase', [Experiment('bad', build)])])",
+            ]),
+        )
+        self.assertEqual(self._run_definition(definition, "failing"), 1)
+        report = build_report(self.campaigns / "failing")
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["experiments"][0]["status"], "failed")
+        self.assertIn("report boom", report["failures"][0]["error"])
+        markdown = render_markdown(report)
+        self.assertIn("## Failures", markdown)
+        self.assertIn("report boom", markdown)
+        self.assertIn("report boom", render_html(report))
+        self.assertIn("report boom", report_json(report))
 
     def test_retry_reruns_failed_job_and_reuses_completed_jobs(self) -> None:
         """Retry reloads the stored definition, creates a new campaign and reuses done work."""

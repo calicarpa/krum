@@ -1,7 +1,7 @@
 Tracing
 =======
 
-.. automodule:: krum.orchestration.tracing
+.. automodule:: krum.orchestration.core.tracing
    :members:
    :undoc-members:
    :show-inheritance:
