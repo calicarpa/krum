@@ -478,6 +478,7 @@ class StageProgress:
         base_counts: Mapping[str, int] | None = None,
         index: int = 0,
         total_stages: int = 1,
+        event_context: Mapping[str, Any] | None = None,
     ) -> None:
         """Bind the stage adapter to the shared UI and its event sink."""
         self._ui = ui
@@ -496,6 +497,7 @@ class StageProgress:
         self._active_key: str | None = None
         self._pending_cached: tuple[str, str] | None = None
         self._last_description = ""
+        self._event_context = dict(event_context or {})
         self._attempts: dict[str, int] = {}
         self.skip_requested = False
         set_context = getattr(ui, "set_context", None)
@@ -533,13 +535,16 @@ class StageProgress:
         self._control.update(**{key: value for key, value in payload.items() if value is not None})
 
     def _emit(self, kind: str, **data: Any) -> None:
+        payload = dict(data)
+        for key, value in self._event_context.items():
+            payload.setdefault(key, value)
         _emit_event(
             self._sink,
             self._campaign,
             kind,
             phase=self._phase,
             experiment=self._experiment,
-            **data,
+            **payload,
         )
 
     @property

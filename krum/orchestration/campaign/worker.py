@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socket
 import threading
 import time
 from collections.abc import Sequence
@@ -17,6 +18,7 @@ from ..core.orchestrator import RunFailed
 from ..ui.progress import NullProgress
 from .campaign import JsonlEventSink, StageProgress, _emit_event, _slugify, _summary_counts, read_events
 from .loader import load_campaign
+from .report import build_report
 
 __all__ = ["finalize_campaign", "main", "run_worker"]
 
@@ -46,6 +48,16 @@ def run_worker(campaign_dir: Path | str, definition: Path | str, phase: str, exp
         sink, campaign_id, "experiment_started", phase=phase, experiment=experiment, total_jobs=total, total_runs=runs
     )
     heartbeat_path = root / "heartbeats" / f"{_slugify(phase)}--{_slugify(experiment)}.json"
+    env = os.environ
+    context: dict[str, Any] = {"host": env.get("SLURMD_NODENAME") or socket.gethostname()}
+    for event_key, env_key in (
+        ("slurm_job_id", "SLURM_JOB_ID"),
+        ("partition", "SLURM_JOB_PARTITION"),
+        ("gpus", "CUDA_VISIBLE_DEVICES"),
+    ):
+        value = env.get(env_key)
+        if value:
+            context[event_key] = value
     stop_heartbeat = threading.Event()
 
     def heartbeat() -> None:
@@ -60,6 +72,7 @@ def run_worker(campaign_dir: Path | str, definition: Path | str, phase: str, exp
                         "experiment": experiment,
                         "pid": os.getpid(),
                         "updated": time.time(),
+                        **context,
                     })
                     + "\n",
                     encoding="utf-8",
@@ -73,7 +86,9 @@ def run_worker(campaign_dir: Path | str, definition: Path | str, phase: str, exp
     heartbeat_thread.start()
     started = perf_counter()
     ui = NullProgress()
-    stage = StageProgress(ui, sink, campaign_id, phase, experiment, total, runs, None, None, 0, 1)
+    stage = StageProgress(
+        ui, sink, campaign_id, phase, experiment, total, runs, None, None, 0, 1, event_context=context
+    )
 
     def finish(status: str, *, summary: Any = None, error: str | None = None) -> None:
         data: dict[str, Any] = {"status": status, "seconds": perf_counter() - started}
@@ -117,38 +132,37 @@ def finalize_campaign(campaign_dir: Path | str) -> int:
     events = read_events(events_dir) if events_dir.is_dir() else []
     if any(event.kind == "campaign_finished" for event in events):
         return 0
-    finished = [event for event in events if event.kind == "experiment_finished"]
-    statuses = [str(event.data.get("status")) for event in finished]
+    report = build_report(root)
+    experiments = report.get("experiments") or []
+    statuses = [str(item.get("status")) for item in experiments]
     if any(status == "failed" for status in statuses):
         status = "failed"
-    elif finished and all(status == "done" for status in statuses):
+    elif experiments and all(status == "done" for status in statuses):
         status = "done"
     else:
         status = "stopped"
     started_at = next((event.timestamp for event in events if event.kind == "campaign_started"), None)
-    seconds = max(0.0, time.time() - started_at) if started_at is not None else 0.0
-    totals = {
-        key: sum(int(event.data.get(key) or 0) for event in finished)
-        for key in ("done", "skipped", "failed", "pending")
-    }
-    campaign = next((event.campaign for event in events if event.kind == "campaign_started"), root.name)
+    seconds = max(0.0, time.time() - started_at) if started_at is not None else float(report.get("seconds") or 0.0)
+    totals = report.get("totals") or {}
     campaign_sink = JsonlEventSink(events_dir / "campaign.jsonl")
     try:
         _emit_event(
             campaign_sink,
-            campaign,
+            str(report.get("campaign") or root.name),
             "campaign_finished",
             status=status,
             seconds=seconds,
-            done=totals["done"],
-            skipped=totals["skipped"],
-            failed=totals["failed"],
-            pending=totals["pending"],
+            done=int(totals.get("done") or 0),
+            skipped=int(totals.get("skipped") or 0),
+            failed=int(totals.get("failed") or 0),
+            pending=int(totals.get("pending") or 0),
         )
     finally:
         campaign_sink.close()
     control = CampaignControl(root)
     control.update(status=status, paused=False, seconds=round(seconds, 6))
+    final_report = build_report(root)
+    (root / "summary.json").write_text(json.dumps(final_report, indent=2, default=str) + "\n", encoding="utf-8")
     return 0
 
 
