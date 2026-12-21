@@ -1,7 +1,7 @@
 Metrics
 =======
 
-.. automodule:: krum.orchestration.metrics
+.. automodule:: krum.orchestration.core.metrics
    :members:
    :undoc-members:
    :show-inheritance:

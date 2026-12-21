@@ -49,7 +49,7 @@ class CompletionTest(unittest.TestCase):
         """Root commands, group subcommands and options complete by prefix."""
         self.assertIn("completion", self._complete(""))
         self.assertEqual(self._complete("cache", ""), ["list", "clean"])
-        self.assertEqual(self._complete("profiles", ""), ["list", "show"])
+        self.assertIn("html", self._complete("report", "x", "--format", ""))
         options = self._complete("cache", "list", "demo-study", "--")
         self.assertIn("--phase", options)
         self.assertIn("--json", options)

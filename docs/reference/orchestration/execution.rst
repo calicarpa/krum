@@ -1,7 +1,7 @@
 Execution
 =========
 
-.. automodule:: krum.orchestration.execution
+.. automodule:: krum.orchestration.core.execution
    :members:
    :undoc-members:
    :show-inheritance:
