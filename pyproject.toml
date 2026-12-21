@@ -66,6 +66,9 @@ dev = [
     "shibuya>=2026.7.12",
 ]
 
+[project.scripts]
+krum = "krum.orchestration.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/calicarpa/krum"
 Documentation = "https://calicarpa.github.io/krum/"

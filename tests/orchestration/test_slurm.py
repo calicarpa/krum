@@ -1,5 +1,7 @@
 """Tests for the generic submission contract, Slurm backend and worker."""
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -9,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from krum.orchestration.backends import CampaignHandle, get_backend
+from krum.orchestration.cli import main
 from krum.orchestration.profiles import load_config
 from krum.orchestration.report import build_report
 from krum.orchestration.slurm import SlurmBackend
@@ -280,6 +283,35 @@ class SlurmBackendTest(unittest.TestCase):
                 if event.kind == "log"
             ),
         )
+
+    def test_cli_submit_dry_run(self) -> None:
+        """The submit command prepares backend scripts and reports the campaign."""
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            code = main([
+                "submit",
+                str(self.definition),
+                "--profile",
+                "test-slurm",
+                "--config",
+                str(self.config),
+                "--root",
+                str(self.campaigns),
+                "--campaign-id",
+                "cli-dry",
+                "--phase",
+                "theory",
+                "--dry-run",
+            ])
+        self.assertEqual(code, 0)
+        text = output.getvalue()
+        self.assertIn("dry run", text)
+        self.assertIn("campaign: cli-dry", text)
+        directory = self.campaigns / "cli-dry"
+        self.assertTrue((directory / "slurm" / "theory--a.sh").is_file())
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual([phase["name"] for phase in manifest["phases"]], ["theory"])
+        self.assertEqual(len(manifest["phases"][0]["experiments"]), 2)
 
 
 if __name__ == "__main__":
