@@ -1,5 +1,7 @@
 """Tests for campaigns of independent orchestrators and their event logs."""
 
+import contextlib
+import io
 import sys
 import tempfile
 import unittest
@@ -15,6 +17,7 @@ from krum.orchestration import (
     RunFailed,
     read_events,
 )
+from krum.orchestration.cli import main
 
 
 def record(seed: int) -> None:
@@ -229,6 +232,63 @@ class CampaignTest(unittest.TestCase):
         self.assertIs(sys.stdout, original)
         logs = [event.data["line"] for event in read_events(result.directory / "events") if event.kind == "log"]
         self.assertIn("job log 3", logs)
+
+    def test_cli_run_loads_a_definition_and_filters(self) -> None:
+        """The krum CLI loads campaign(), passes filters and prints the report."""
+        project = self.root / "project"
+        project.mkdir()
+        definition = project / "experiment.py"
+        definition.write_text(
+            "\n".join([
+                "from pathlib import Path",
+                "from krum.orchestration import Campaign, Experiment, Metric, Orchestrator, Phase",
+                "",
+                "def job(seed: int) -> None:",
+                "    Metric('loss', dtype=float).push(seed, float(seed))",
+                "",
+                "def build() -> Orchestrator:",
+                "    orch = Orchestrator(Path(__file__).with_name('store'), progress=False)",
+                "    orch.run(job, seed=1)",
+                "    return orch",
+                "",
+                "def campaign() -> Campaign:",
+                "    return Campaign(",
+                "        'cli-demo',",
+                "        [",
+                "            Phase('theory', [Experiment('e1', build)]),",
+                "            Phase('applied', [Experiment('e7', build)]),",
+                "        ],",
+                "        root=Path(__file__).with_name('campaigns'),",
+                "    )",
+            ])
+            + "\n",
+            encoding="utf-8",
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = main(["run", str(definition), "--phase", "theory", "--no-progress", "--campaign-id", "cli"])
+        self.assertEqual(code, 0)
+        self.assertIn("Campaign cli", output.getvalue())
+        self.assertIn("theory/e1", output.getvalue())
+        self.assertNotIn("applied/e7", output.getvalue())
+        directories = list((project / "campaigns" / "cli" / "events").glob("*.jsonl"))
+        self.assertTrue(directories)
+        self.assertTrue((project / "store").is_dir())
+
+    def test_cli_unknown_phase_returns_usage_error(self) -> None:
+        """A bad filter exits with code 2 instead of running anything."""
+        definition = self.root / "bad.py"
+        definition.write_text(
+            "from krum.orchestration import Campaign, Experiment, Phase, Orchestrator\n"
+            "def build():\n    return Orchestrator('unused', progress=False)\n"
+            "def campaign():\n    return Campaign('bad', [Phase('one', [Experiment('e', build)])])\n",
+            encoding="utf-8",
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output):
+            code = main(["run", str(definition), "--phase", "missing", "--no-progress"])
+        self.assertEqual(code, 2)
+        self.assertIn("unknown phase", output.getvalue())
 
 
 if __name__ == "__main__":
