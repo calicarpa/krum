@@ -17,6 +17,7 @@ from krum import __version__
 
 from ..backends import CampaignHandle, get_backend
 from ..campaign import Campaign, Phase
+from ..campaign.cache import campaign_cache_entries, clean_cache, current_keys_from_campaign
 from ..campaign.loader import load_campaign
 from ..campaign.report import build_report, report_json
 from ..campaign.submit import submit_campaign
@@ -465,6 +466,85 @@ def _parser() -> argparse.ArgumentParser:
         metavar="N",
         help="while attached, resubmit TIMEOUT/OUT_OF_MEMORY/NODE_FAIL work up to N times (default 1)",
     )
+
+    cache = _add_parser(
+        subcommands,
+        "cache",
+        help="inspect or prune cached job folders",
+        description=(
+            "Inspect and prune cached job folders for a campaign's independent\n"
+            "stores across all phases and experiments. Cache cleanup is separate\n"
+            "from event/log retention."
+        ),
+        examples=(
+            "krum cache list study-1 --root results/campaigns",
+            "krum cache list study-1 --phase theory --experiment e1",
+            "krum cache clean study-1 --older-than 30 --dry-run",
+            "krum cache clean study-1 --stale --dry-run",
+        ),
+    )
+    cache_sub = cache.add_subparsers(
+        dest="cache_command", title="COMMANDS", metavar="SUBCOMMAND", parser_class=_ArgumentParser
+    )
+    cache_list = _add_parser(
+        cache_sub,
+        "list",
+        help="list cached job folders",
+        description=(
+            "List cached job folders across every phase and experiment with phase,\n"
+            "experiment, status, size and age. Filter with --phase, --experiment or\n"
+            "--key; campaign_id may be an exact id, id prefix or title (latest match\n"
+            "when several campaigns share it)."
+        ),
+        examples=(
+            "krum cache list study-1 --root results/campaigns",
+            "krum cache list study-1 --phase theory --experiment e1",
+            "krum cache list study-1 --key 4ec6d2f4",
+            "krum cache list study-1 --json",
+        ),
+    )
+    _add_campaign_lookup_options(cache_list)
+    cache_list.add_argument(
+        "--phase", dest="phases", action="append", metavar="NAME", help="only entries from this phase (repeatable)"
+    )
+    cache_list.add_argument(
+        "--experiment",
+        dest="experiments",
+        action="append",
+        metavar="NAME",
+        help="only entries from this experiment (repeatable)",
+    )
+    cache_list.add_argument("--key", metavar="KEY", help="only entries whose job key starts with KEY")
+    cache_list.add_argument("--json", action="store_true", dest="as_json", help="print entries as JSON")
+    cache_clean = _add_parser(
+        cache_sub,
+        "clean",
+        help="prune cached job folders",
+        description=(
+            "Remove cached job folders selected by age, phase, experiment or stale\n"
+            "keys. At least one selector is required; use --dry-run to preview.\n"
+            "Only folders inside stores recorded in the manifest are considered."
+        ),
+        examples=(
+            "krum cache clean study-1 --older-than 30 --dry-run",
+            "krum cache clean study-1 --phase theory --experiment e1 --dry-run",
+            "krum cache clean study-1 --stale --dry-run",
+        ),
+    )
+    _add_campaign_lookup_options(cache_clean)
+    cache_clean.add_argument("--older-than", type=float, metavar="DAYS", help="only folders older than DAYS")
+    cache_clean.add_argument(
+        "--phase", dest="phases", action="append", metavar="NAME", help="only folders from this phase (repeatable)"
+    )
+    cache_clean.add_argument(
+        "--experiment",
+        dest="experiments",
+        action="append",
+        metavar="NAME",
+        help="only folders for this experiment (repeatable)",
+    )
+    cache_clean.add_argument("--stale", action="store_true", help="only folders whose job key is no longer planned")
+    cache_clean.add_argument("--dry-run", action="store_true", help="show what would be removed without deleting")
 
     profiles = _add_parser(
         subcommands,
@@ -1200,6 +1280,108 @@ def _print_profile_table(name: str, backend: str, options: Mapping[str, Any], *,
     Console().print(table)
 
 
+def _print_cache_table(entries: Sequence[Any], *, title: str) -> None:
+    """Render cache entries as a Rich table resembling the TUI/summary panels."""
+    from rich.console import Console
+    from rich.text import Text
+
+    table = _new_table(title, expand=True)
+    table.add_column("phase", no_wrap=True, overflow="ellipsis")
+    table.add_column("experiment", no_wrap=True, overflow="ellipsis")
+    table.add_column("status", no_wrap=True)
+    table.add_column("key", no_wrap=True)
+    table.add_column("size", justify="right", no_wrap=True)
+    table.add_column("age", justify="right", no_wrap=True)
+    table.add_column("path", no_wrap=True, overflow="ellipsis", ratio=1)
+    for entry in entries:
+        table.add_row(
+            entry.phase,
+            entry.experiment,
+            Text(entry.status, style=_STATUS_STYLES.get(entry.status, "")),
+            entry.key[:16],
+            _format_cache_size(entry.bytes),
+            f"{entry.age_seconds / 86400.0:.1f}d",
+            str(entry.path),
+        )
+    Console().print(table)
+
+
+def _format_cache_size(size: int) -> str:
+    """Format a byte count for the cache table."""
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
+        value /= 1024
+    return f"{size} B"
+
+
+def _cmd_cache(args: argparse.Namespace) -> int:
+    handle = _load_handle(args)
+    entries = campaign_cache_entries(handle.directory, handle.manifest)
+    if args.cache_command == "list":
+        phase_names = set(args.phases) if args.phases else None
+        experiments = set(args.experiments) if args.experiments else None
+        key = args.key
+        entries = [
+            entry
+            for entry in entries
+            if (phase_names is None or entry.phase in phase_names)
+            and (experiments is None or entry.experiment in experiments)
+            and (not key or entry.key.startswith(key))
+        ]
+        if args.as_json:
+            print(
+                json.dumps(
+                    [
+                        {
+                            "phase": entry.phase,
+                            "experiment": entry.experiment,
+                            "key": entry.key,
+                            "path": str(entry.path),
+                            "status": entry.status,
+                            "bytes": entry.bytes,
+                            "age_seconds": entry.age_seconds,
+                        }
+                        for entry in entries
+                    ],
+                    indent=2,
+                )
+            )
+        else:
+            _print_cache_table(entries, title=f"Cache · {handle.campaign_id}")
+            total = sum(entry.bytes for entry in entries)
+            print(f"{len(entries)} cached job(s) · {total / 1024 / 1024:.2f} MB (raw {total} bytes)")
+        return 0
+    if not args.older_than and not args.phases and not args.experiments and not args.stale:
+        raise ValueError("cache clean requires at least one of --older-than, --phase, --experiment or --stale")
+    stale: dict[str, set[str]] | None = None
+    if args.stale:
+        definition = handle.manifest.get("definition")
+        if not definition:
+            raise ValueError("--stale needs a campaign manifest with a recorded definition path")
+        campaign = load_campaign(str(definition))
+        stale = current_keys_from_campaign(campaign, handle.manifest)
+    selected, removed_bytes = clean_cache(
+        entries,
+        older_than_days=args.older_than,
+        phases=args.phases,
+        experiments=args.experiments,
+        stale_keys=stale,
+        dry_run=args.dry_run,
+    )
+    from rich.console import Console
+
+    if args.dry_run:
+        Console().print(
+            f"[yellow]… would remove {len(selected)} cached job(s) ({removed_bytes / 1024 / 1024:.2f} MB)[/]"
+        )
+        _print_cache_table(selected, title=f"Cache removal preview · {handle.campaign_id}")
+    else:
+        Console().print(f"[green]✓ removed {len(selected)} cached job(s) ({removed_bytes / 1024 / 1024:.2f} MB)[/]")
+    return 0
+
+
 def _cmd_profiles(args: argparse.Namespace) -> int:
     loaded = load_config(args.config)
     if args.profiles_command == "list":
@@ -1343,6 +1525,7 @@ _COMPLETION_COMMANDS = (
     "logs",
     "campaign",
     "retry",
+    "cache",
     "profiles",
     "doctor",
     "pause",
@@ -1351,7 +1534,7 @@ _COMPLETION_COMMANDS = (
     "status",
     "completion",
 )
-_COMPLETION_GROUPS = {"campaign": ("list",), "profiles": ("list", "show")}
+_COMPLETION_GROUPS = {"campaign": ("list",), "cache": ("list", "clean"), "profiles": ("list", "show")}
 _COMPLETION_CAMPAIGN_COMMANDS = {"watch", "logs", "retry", "pause", "resume", "cancel", "status"}
 _COMPLETION_DEFINITION_COMMANDS = {"run", "submit"}
 _COMPLETION_VALUE_OPTIONS = {
@@ -1361,6 +1544,8 @@ _COMPLETION_VALUE_OPTIONS = {
     "--profile",
     "--config",
     "--campaign-id",
+    "--older-than",
+    "--key",
 }
 
 
@@ -1575,7 +1760,9 @@ def _completion_candidates(words: Sequence[str]) -> list[str]:
         return [shell for shell in ("zsh", "bash", "fish") if shell.startswith(prefix)]
     if command in _COMPLETION_DEFINITION_COMMANDS and not positionals:
         return _completion_paths(prefix, suffixes=(".py",))
-    if command in _COMPLETION_CAMPAIGN_COMMANDS and not positionals:
+    if (
+        command in _COMPLETION_CAMPAIGN_COMMANDS or (command == "cache" and subcommand in {"list", "clean"})
+    ) and not positionals:
         return _completion_campaigns(prefix, tokens)
     if command == "profiles" and subcommand == "show" and not positionals:
         return _completion_profiles(prefix, tokens)
@@ -1708,6 +1895,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "logs": _cmd_logs,
         "campaign": _cmd_campaign,
         "retry": _cmd_retry,
+        "cache": _cmd_cache,
         "profiles": _cmd_profiles,
         "doctor": _cmd_doctor,
         "completion": _cmd_completion,
