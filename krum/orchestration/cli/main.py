@@ -20,6 +20,7 @@ from ..campaign import Campaign, Phase
 from ..campaign.loader import load_campaign
 from ..campaign.report import build_report, report_json
 from ..campaign.submit import submit_campaign
+from ..campaign.watch import iter_campaign_logs, watch_campaign
 from ..config import Profile, ProfileConfig, load_config, resolve_profile
 from ..core.orchestrator import RunFailed
 
@@ -46,6 +47,26 @@ def _add_campaign_lookup_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("campaign_id", help="campaign id, id prefix or title (latest match if several)")
     parser.add_argument("--root", type=Path, help="directory containing campaign folders")
     _add_campaign_config_options(parser)
+
+
+def _add_log_stream_options(parser: argparse.ArgumentParser) -> None:
+    """Add plain log stream filters shared by ``watch --logs`` and ``logs``."""
+    parser.add_argument(
+        "--phase",
+        dest="phases",
+        action="append",
+        metavar="NAME",
+        help="only print logs from this phase (repeatable)",
+    )
+    parser.add_argument(
+        "--experiment",
+        dest="experiments",
+        action="append",
+        metavar="NAME",
+        help="only print logs from this experiment (repeatable)",
+    )
+    parser.add_argument("--follow", "-f", action="store_true", help="keep following until campaign_finished")
+    parser.add_argument("--no-prefix", action="store_true", help="omit the [phase/experiment] line prefix")
 
 
 class _CliUsageError(Exception):
@@ -229,8 +250,9 @@ def _parser() -> argparse.ArgumentParser:
             "Examples:\n"
             "  krum run campaign.py\n"
             "  krum campaign list\n"
-            "  krum submit campaign.py --profile jean-zay --dry-run\n"
-            "  krum status <campaign-id>\n\n"
+            "  krum watch <campaign-id>\n"
+            "  krum logs <campaign-id> --follow\n"
+            "  krum submit campaign.py --profile jean-zay --dry-run\n\n"
             "Environment:\n"
             "  KRUM_PROFILE=NAME      default profile name\n"
             "  KRUM_NO_TUI=1          disable the interactive TUI\n"
@@ -292,12 +314,14 @@ def _parser() -> argparse.ArgumentParser:
         description=(
             "Submit a campaign to the profile's backend (currently Slurm).\n\n"
             "Generates one sbatch script per selected experiment plus a finalizer.\n"
-            "Use --dry-run to inspect generated scripts without calling sbatch."
+            "Without --detach, attaches watch on the submitted campaign. Use\n"
+            "--dry-run to inspect generated scripts without calling sbatch."
         ),
         examples=(
             "krum submit campaign.py --profile jean-zay --dry-run",
             "krum submit campaign.py --profile jean-zay",
-            "krum submit campaign.py --profile jean-zay --campaign-id study-1",
+            "krum submit campaign.py --profile jean-zay --detach --campaign-id study-1",
+            "krum submit campaign.py --profile jean-zay --auto-retry 2",
         ),
     )
     submit.add_argument("definition", type=Path, help="Python file defining campaign()")
@@ -314,7 +338,67 @@ def _parser() -> argparse.ArgumentParser:
     submit.add_argument("--root", type=Path, help="campaign root directory")
     submit.add_argument("--campaign-id", dest="campaign_id", help="explicit campaign identifier")
     submit.add_argument("--dry-run", action="store_true", help="write backend scripts and manifest without submitting")
+    submit.add_argument("--detach", action="store_true", help="return after submitting without attaching the monitor")
+    submit.add_argument(
+        "--auto-retry",
+        type=int,
+        nargs="?",
+        const=1,
+        default=0,
+        metavar="N",
+        help="while attached, resubmit TIMEOUT/OUT_OF_MEMORY/NODE_FAIL work up to N times (default 1)",
+    )
+    submit.add_argument("--no-tui", action="store_true", help="use the plain progress line when attached")
+    submit.add_argument("--summary-json", action="store_true", help="print the final report as JSON when attached")
+    submit.add_argument("--bell", action="store_true", help="ring the terminal bell when the attached run finishes")
     _add_campaign_config_options(submit)
+
+    watch = _add_parser(
+        subcommands,
+        "watch",
+        help="attach or replay a campaign's event stream",
+        description=(
+            "Attach to a running campaign or replay a completed one from its JSONL\n"
+            "event stream. The watch is read-only: q detaches and never changes\n"
+            "control files or submits jobs. Use --logs for plain log output. In an\n"
+            "interactive terminal a finished campaign stays open for browsing logs,\n"
+            "jobs and timelines until q."
+        ),
+        examples=(
+            "krum watch study-1 --root results/campaigns",
+            "krum watch study-1 --no-tui",
+            "krum watch study-1 --summary-json",
+            "krum watch study-1 --logs --follow --experiment e1",
+        ),
+    )
+    _add_campaign_lookup_options(watch)
+    watch.add_argument(
+        "--logs",
+        action="store_true",
+        help="print retained job logs as plain lines instead of the live/TUI view",
+    )
+    watch.add_argument(
+        "--no-tui", action="store_true", help="use the plain progress line instead of the interactive panel"
+    )
+    watch.add_argument("--summary-json", action="store_true", help="print the report as JSON on exit")
+    _add_log_stream_options(watch)
+
+    logs = _add_parser(
+        subcommands,
+        "logs",
+        help="print job logs (alias for krum watch --logs)",
+        description=(
+            "Print retained job stdout/stderr log events as plain text.\n"
+            "This is a shortcut for 'krum watch CAMPAIGN_ID --logs'."
+        ),
+        examples=(
+            "krum logs study-1 --root results/campaigns",
+            "krum logs study-1 --experiment e1 --follow",
+            "krum logs study-1 --no-prefix > campaign.log",
+        ),
+    )
+    _add_campaign_lookup_options(logs)
+    _add_log_stream_options(logs)
 
     campaign = _add_parser(
         subcommands,
@@ -371,6 +455,17 @@ def _parser() -> argparse.ArgumentParser:
     retry.add_argument("--no-progress", action="store_true", help="disable the live display; still write events")
     retry.add_argument("--summary-json", action="store_true", help="print the final report as JSON")
     retry.add_argument("--bell", action="store_true", help="ring the terminal bell when the retry finishes")
+    retry.add_argument("--detach", action="store_true", help="return after resubmitting a remote campaign")
+    retry.add_argument(
+        "--auto-retry",
+        type=int,
+        nargs="?",
+        const=1,
+        default=0,
+        metavar="N",
+        help="while attached, resubmit TIMEOUT/OUT_OF_MEMORY/NODE_FAIL work up to N times (default 1)",
+    )
+
     profiles = _add_parser(
         subcommands,
         "profiles",
@@ -639,6 +734,55 @@ def _retry_campaign_from_report(campaign: Campaign, report: Mapping[str, Any]) -
     return Campaign(campaign.title, phases) if phases else None
 
 
+def _watch_with_slurm_auto_retry(
+    campaign: Campaign,
+    definition: Path,
+    campaign_id: str,
+    directory: Path,
+    *,
+    profile: Profile,
+    profile_name: str,
+    config: Path | None,
+    max_retries: int,
+    progress: bool | Any = True,
+) -> tuple[str, Path, dict[str, Any]]:
+    """Watch a submitted campaign, automatically retrying scheduler timeout/OOM failures."""
+    if max_retries < 0:
+        raise ValueError("--auto-retry must be zero or positive")
+    attempt = 0
+    while True:
+        report = watch_campaign(directory, progress=progress)
+        if report.get("status") in {"done", "failed", "cancelled"} or attempt >= max_retries:
+            return campaign_id, directory, report
+        backend = get_backend(profile.backend)
+        if str(getattr(backend, "name", "")) != "slurm":
+            return campaign_id, directory, report
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+        snapshot = dict(backend.status(CampaignHandle(campaign_id, directory, manifest, profile)))
+        states = sorted({
+            str(job.get("state"))
+            for job in snapshot.get("jobs") or []
+            if job.get("role") == "experiment" and job.get("retryable")
+        })
+        if not states:
+            return campaign_id, directory, report
+        retry_campaign = _retry_campaign_from_report(campaign, report)
+        if retry_campaign is None:
+            return campaign_id, directory, report
+        attempt += 1
+        print(f"auto-retry {attempt}/{max_retries}: {', '.join(states)}")
+        campaign_id, directory, message = submit_campaign(
+            retry_campaign,
+            definition,
+            root=directory.parent,
+            profile_name=profile_name,
+            config=config,
+        )
+        print(message)
+        print(f"campaign: {campaign_id}")
+        print(f"directory: {directory}")
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     campaign = load_campaign(args.definition)
     profile = resolve_profile(args.profile, config=args.config)
@@ -679,22 +823,82 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 def _cmd_submit(args: argparse.Namespace) -> int:
     campaign = load_campaign(args.definition)
-    resolve_profile(args.profile, config=args.config)
-    campaign_id, directory, message = submit_campaign(
-        campaign,
-        args.definition,
+    profile = resolve_profile(args.profile, config=args.config)
+    if args.auto_retry and (args.dry_run or args.detach):
+        raise ValueError("--auto-retry requires attached monitoring (drop --dry-run and --detach)")
+    env_state = _with_no_tui(args)
+    try:
+        campaign_id, directory, message = submit_campaign(
+            campaign,
+            args.definition,
+            phases=args.phases,
+            experiments=args.experiments,
+            root=args.root,
+            campaign_id=args.campaign_id,
+            profile_name=args.profile,
+            config=args.config,
+            dry_run=args.dry_run,
+        )
+        if args.dry_run or args.detach:
+            print(message)
+            print(f"campaign: {campaign_id}")
+            print(f"directory: {directory}")
+            return 0
+        campaign_id, directory, report = _watch_with_slurm_auto_retry(
+            campaign,
+            args.definition,
+            campaign_id,
+            directory,
+            profile=profile,
+            profile_name=profile.name,
+            config=args.config,
+            max_retries=args.auto_retry,
+            progress=True,
+        )
+    finally:
+        _restore_no_tui(env_state)
+    if args.summary_json:
+        print(report_json(report))
+    else:
+        print(f"campaign: {campaign_id} · {report.get('status')}")
+    if args.bell:
+        sys.stderr.write("\a")
+        sys.stderr.flush()
+    return 0
+
+
+def _print_campaign_logs(args: argparse.Namespace) -> int:
+    """Print retained log events using the shared plain stream options."""
+    handle = _load_handle(args)
+    for line in iter_campaign_logs(
+        handle.directory,
         phases=args.phases,
         experiments=args.experiments,
-        root=args.root,
-        campaign_id=args.campaign_id,
-        profile_name=args.profile,
-        config=args.config,
-        dry_run=args.dry_run,
-    )
-    print(message)
-    print(f"campaign: {campaign_id}")
-    print(f"directory: {directory}")
+        follow=args.follow,
+        prefix=not args.no_prefix,
+    ):
+        print(line)
     return 0
+
+
+def _cmd_watch(args: argparse.Namespace) -> int:
+    if args.logs:
+        if args.summary_json:
+            raise ValueError("--logs cannot be combined with --summary-json")
+        return _print_campaign_logs(args)
+    handle = _load_handle(args)
+    env_state = _with_no_tui(args)
+    try:
+        report = watch_campaign(handle.directory, progress=True)
+    finally:
+        _restore_no_tui(env_state)
+    if args.summary_json:
+        print(report_json(report))
+    return 0
+
+
+def _cmd_logs(args: argparse.Namespace) -> int:
+    return _print_campaign_logs(args)
 
 
 def _cmd_retry(args: argparse.Namespace) -> int:
@@ -726,18 +930,42 @@ def _cmd_retry(args: argparse.Namespace) -> int:
         retry_campaign = _retry_campaign_from_report(campaign, report)
         if retry_campaign is None:
             raise ValueError(f"campaign {handle.campaign_id!r} has no failed experiments to retry")
-        campaign_id, directory, message = submit_campaign(
-            retry_campaign,
-            definition,
-            root=handle.directory.parent,
-            campaign_id=args.new_campaign_id,
-            profile_name=profile_name,
-            config=args.config,
-        )
-        print(message)
-        print(f"campaign: {campaign_id}")
-        print(f"directory: {directory}")
-        return 0
+        if args.auto_retry and args.detach:
+            raise ValueError("--auto-retry requires attached monitoring (drop --detach)")
+        env_state = _with_no_tui(args)
+        try:
+            campaign_id, directory, message = submit_campaign(
+                retry_campaign,
+                definition,
+                root=handle.directory.parent,
+                campaign_id=args.new_campaign_id,
+                profile_name=profile_name,
+                config=args.config,
+            )
+            print(message)
+            print(f"campaign: {campaign_id}")
+            print(f"directory: {directory}")
+            if args.detach:
+                return 0
+            campaign_id, directory, report = _watch_with_slurm_auto_retry(
+                campaign,
+                definition,
+                campaign_id,
+                directory,
+                profile=handle.profile,
+                profile_name=profile_name,
+                config=args.config,
+                max_retries=args.auto_retry,
+                progress=not args.no_progress,
+            )
+        finally:
+            _restore_no_tui(env_state)
+        if args.summary_json:
+            print(report_json(report))
+        if args.bell:
+            sys.stderr.write("\a")
+            sys.stderr.flush()
+        return 1 if report.get("status") == "failed" else 0
     filtered: list[Phase] = []
     for phase in campaign.phases:
         if phase.name not in wanted:
@@ -1111,6 +1339,8 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 _COMPLETION_COMMANDS = (
     "run",
     "submit",
+    "watch",
+    "logs",
     "campaign",
     "retry",
     "profiles",
@@ -1122,7 +1352,7 @@ _COMPLETION_COMMANDS = (
     "completion",
 )
 _COMPLETION_GROUPS = {"campaign": ("list",), "profiles": ("list", "show")}
-_COMPLETION_CAMPAIGN_COMMANDS = {"retry", "pause", "resume", "cancel", "status"}
+_COMPLETION_CAMPAIGN_COMMANDS = {"watch", "logs", "retry", "pause", "resume", "cancel", "status"}
 _COMPLETION_DEFINITION_COMMANDS = {"run", "submit"}
 _COMPLETION_VALUE_OPTIONS = {
     "--phase",
@@ -1474,6 +1704,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     dispatch: dict[str, Any] = {
         "run": _cmd_run,
         "submit": _cmd_submit,
+        "watch": _cmd_watch,
+        "logs": _cmd_logs,
         "campaign": _cmd_campaign,
         "retry": _cmd_retry,
         "profiles": _cmd_profiles,
