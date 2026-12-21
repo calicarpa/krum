@@ -50,7 +50,18 @@ Example::
 
 from __future__ import annotations
 
-from .backends import CampaignControl
+from .backends import (
+    Backend,
+    CampaignControl,
+    CampaignHandle,
+    ExperimentSubmission,
+    LocalBackend,
+    PhaseSubmission,
+    SubmissionRequest,
+    SubmitBackend,
+    get_backend,
+    register_backend,
+)
 from .campaign import (
     Campaign,
     CampaignEvent,
@@ -62,6 +73,7 @@ from .campaign import (
     StageResult,
     read_events,
 )
+from .config import Profile, ProfileConfig, load_config, resolve_profile
 from .core.execution import Executed, InlineRunner, SubprocessRunner, execute_job
 from .core.hashing import Hash, Hasher, HashError, Location, Modules, static_key
 from .core.metrics import InMemoryTable, Metric, MetricTable, NoActiveJob
@@ -78,14 +90,17 @@ from .core.storage import JobFolder, JobStore, bind_job, current_job
 from .core.tracing import DependencyTracker, TracingUnavailable
 
 __all__ = [
+    "Backend",
     "Campaign",
     "CampaignControl",
     "CampaignEvent",
+    "CampaignHandle",
     "CampaignResult",
     "DependencyTracker",
     "EventSink",
     "Executed",
     "Experiment",
+    "ExperimentSubmission",
     "Hash",
     "HashError",
     "Hasher",
@@ -96,6 +111,7 @@ __all__ = [
     "JobOutcome",
     "JobStore",
     "JsonlEventSink",
+    "LocalBackend",
     "Location",
     "Metric",
     "MetricTable",
@@ -104,15 +120,24 @@ __all__ = [
     "Orchestrator",
     "PendingRun",
     "Phase",
+    "PhaseSubmission",
+    "Profile",
+    "ProfileConfig",
     "RunFailed",
     "RunSummary",
     "StageResult",
+    "SubmissionRequest",
+    "SubmitBackend",
     "SubprocessRunner",
     "TracingUnavailable",
     "bind_job",
     "current_job",
     "execute_job",
+    "get_backend",
+    "load_config",
     "owned_for",
     "read_events",
+    "register_backend",
+    "resolve_profile",
     "static_key",
 ]
